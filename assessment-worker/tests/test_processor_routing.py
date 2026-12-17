@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from assessment_worker import processor
+from assessment_worker import processor, routing
 from assessment_worker.canonical import hash_value
 from assessment_worker.db.jobs import JobError
 
@@ -24,6 +24,13 @@ EXAMPLE = (
     / "contracts"
     / "agent-routing.example.json"
 )
+
+
+@pytest.fixture(autouse=True)
+def _pin_routing_date(monkeypatch):
+    # The example snapshot is a dated pricing fixture. Pin the day inside its
+    # validity window so these hash-gate tests do not expire with the calendar.
+    monkeypatch.setattr(routing, "_today", lambda: "2026-11-04")
 
 
 def snapshot() -> dict:
