@@ -280,7 +280,12 @@ async def grade_released_text(
             raw = json.loads(
                 (await storage.read(reservation["cached"], 65536)).decode()
             )
-            return validate_external_grades(raw, payload, question, regions)
+            criteria = validate_external_grades(raw, payload, question, regions)
+            # Older cache entries discarded confidence. Their certainty cannot
+            # be recovered without another provider call; require review.
+            for grade in criteria:
+                grade.setdefault("confidence", "low")
+            return criteria
         except Exception:
             return None
     call_id = reservation.get("callId")
@@ -327,6 +332,10 @@ async def grade_released_text(
                     "id": payload["criteria"][index]["id"],
                     "earnedUnits": grade["pointsUnits"],
                     "reason": grade["reason"],
+                    **(
+                        {"confidence": grade["confidence"]}
+                        if "confidence" in grade else {}
+                    ),
                 }
                 for index, grade in enumerate(criteria)
             ]

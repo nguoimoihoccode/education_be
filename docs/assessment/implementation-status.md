@@ -23,6 +23,13 @@ Mã nguồn đã có trong workspace; tính năng vẫn tắt mặc định. Ch�
 
 ## Đã kiểm tra tại workspace
 
+### Sửa lỗi review — 2026-11-25
+
+- Cache chấm văn bản giữ lại `confidence` ở từng tiêu chí. Khi đọc cache cũ thiếu trường này, worker yêu cầu kiểm tra như mức `low` thay vì gọi lại provider hoặc bỏ qua cảnh báo.
+- Khi chấm thêm câu và tái sử dụng điểm cùng answer revision / exam version / policy, giữ cảnh báo `low_confidence` chưa giải quyết. Điểm giáo viên đã xác nhận vẫn được giữ; kết quả AI mới không kế thừa cảnh báo của điểm cũ.
+- Đối chiếu đề cho phép `rubric_text` / `rubric_table` khác nhau chỉ khi dạng trả lời tương ứng có trong `acceptedAnswerForms` của đề đã duyệt. Nội dung câu và thứ tự lựa chọn vẫn được kiểm tra. Khóa nhập Word tăng lên `official-docx:v2`; tải lại cùng file tạo job parser mới một lần, không sửa job hoặc phiên bản đã duyệt trước đó. Phiên bản nhập mới vẫn cần giáo viên duyệt.
+- Giao diện độ khớp hiển thị riêng số bài duyệt nguyên bản AI và số liệu trên các bản giáo viên đã lưu; không dùng độ khớp làm bằng chứng AI chấm đúng hay gợi ý duyệt hàng loạt.
+
 - Backend `ASSESSMENT_TEST_PG=true npm run ci`: lint/build và 741 test qua, gồm sáu ca PostgreSQL thật dùng schema riêng rollback sau test.
 - Frontend `npm run ci`: lint/build, 160 unit/component test qua, một test có sẵn bị skip; 136 contract test qua.
 - Ba Compose manifests, bốn workflow YAML và shell deploy parse được. Ba kiểm thử retention qua ở mỗi repo.

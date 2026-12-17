@@ -90,7 +90,18 @@ def exam_evidence(
             return "conflict"
         kind = fragment.get("kind")
         if isinstance(kind, str) and kind != question.get("kind"):
-            return "conflict"
+            # The approved rubric determines which response forms are allowed;
+            # a reader's table/text classification is not an exam difference.
+            text_table = {"rubric_text", "rubric_table"}
+            form = "table" if kind == "rubric_table" else "text"
+            forms = question.get("acceptedAnswerForms")
+            if not (
+                kind in text_table
+                and question.get("kind") in text_table
+                and isinstance(forms, list)
+                and form in forms
+            ):
+                return "conflict"
         text = (
             printed_text(fragment["text"])
             if isinstance(fragment.get("text"), str)

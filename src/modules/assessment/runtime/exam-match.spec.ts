@@ -69,3 +69,51 @@ it('distinguishes missing evidence from contradictory evidence', () => {
     examEvidence(template, [{ ...full, options: [{ id: 'A', text: '7' }] }]),
   ).toBe('conflict');
 });
+
+it.each([
+  ['rubric_text', 'rubric_table'],
+  ['rubric_table', 'rubric_text'],
+])(
+  'matches %s with %s only when its answer form is allowed',
+  (kind, observed) => {
+    const question = {
+      questionKey: 'II.1',
+      kind,
+      text: 'So sánh hai vật liệu?',
+      maxUnits: 250,
+      acceptedAnswerForms: ['text', 'table'],
+    };
+    const doc = { ...template, questions: [question] } as Template;
+    const fragment = {
+      questionKey: 'II.1',
+      kind: observed,
+      text: question.text,
+    };
+    expect(examEvidence(doc, [fragment])).toBe('match');
+    expect(
+      examEvidence(doc, [{ ...fragment, text: 'So sánh hai bản vẽ?' }]),
+    ).toBe('conflict');
+    expect(examEvidence(doc, [{ questionKey: 'II.1', kind: observed }])).toBe(
+      'incomplete',
+    );
+    const restricted = {
+      ...doc,
+      questions: [
+        {
+          ...question,
+          acceptedAnswerForms: [kind === 'rubric_text' ? 'text' : 'table'],
+        },
+      ],
+    } as Template;
+    expect(examEvidence(restricted, [fragment])).toBe('conflict');
+    expect(
+      examEvidence(
+        {
+          ...doc,
+          questions: [{ ...question, kind: 'rubric_drawing' }],
+        } as Template,
+        [fragment],
+      ),
+    ).toBe('conflict');
+  },
+);

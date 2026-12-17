@@ -52,8 +52,17 @@ export function examEvidence(
     const key = fragment.questionKey;
     const question = typeof key === 'string' ? questions.get(key) : undefined;
     if (!question) return 'conflict';
-    if (typeof fragment.kind === 'string' && fragment.kind !== question.kind)
-      return 'conflict';
+    if (typeof fragment.kind === 'string' && fragment.kind !== question.kind) {
+      const textTable = ['rubric_text', 'rubric_table'];
+      const form = fragment.kind === 'rubric_table' ? 'table' : 'text';
+      if (
+        !textTable.includes(fragment.kind) ||
+        !textTable.includes(question.kind) ||
+        !Array.isArray(question.acceptedAnswerForms) ||
+        !question.acceptedAnswerForms.includes(form)
+      )
+        return 'conflict';
+    }
     const text =
       typeof fragment.text === 'string' ? printedText(fragment.text) : '';
     if (text && text !== printedText(question.text)) return 'conflict';

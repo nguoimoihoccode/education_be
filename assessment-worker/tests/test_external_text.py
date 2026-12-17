@@ -240,3 +240,82 @@ async def test_pause_between_reservation_and_send_marks_not_sent_and_raises(
             {"id": "call-1", "schoolId": "s1"},
         )
     ]
+
+
+@pytest.mark.parametrize("confidence", ["low", "medium", "high", None])
+async def test_cached_grade_keeps_confidence_and_legacy_cache_requires_review(
+    monkeypatch, confidence,
+):
+    import json
+    from contextlib import asynccontextmanager
+    from assessment_worker import external_text_worker as worker
+
+    monkeypatch.setenv("ASSESSMENT_EXTERNAL_GRADING_ENABLED", "true")
+    monkeypatch.setenv("ASSESSMENT_EXTERNAL_GRADING_ASSESSMENT_IDS", "a1")
+    monkeypatch.setenv("ASSESSMENT_EXTERNAL_GRADING_POLICY", "pilot-v1")
+    previous = None
+    objects = {}
+    requests = []
+
+    class Conn:
+        async def execute(self, *args):
+            pass
+
+        async def fetchrow(self, *args):
+            return previous
+
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+
+    class Pool:
+        @asynccontextmanager
+        async def acquire(self):
+            yield Conn()
+
+    class Storage:
+        async def put(self, key, data, mime):
+            objects[key] = data
+
+        async def read(self, key, limit):
+            return objects[key]
+
+    async def permitted(*args):
+        return True
+
+    async def active(*args):
+        pass
+
+    async def reserve(*args):
+        return {"callId": "call1"}
+
+    async def update(conn, table, values, where):
+        nonlocal previous
+        previous = {"state": values["state"],
+                    "response_object_key": values.get("responseObjectKey")}
+
+    async def request(payload, policy):
+        requests.append(payload)
+        row = {"id": "c1", "earnedUnits": 1000, "reason": "Correct"}
+        if confidence is not None:
+            row["confidence"] = confidence
+        return {"criteria": [row]}
+
+    monkeypatch.setattr(worker, "_has_permission", permitted)
+    monkeypatch.setattr(worker, "assert_pilot_active", active)
+    monkeypatch.setattr(worker, "_reserve", reserve)
+    monkeypatch.setattr(worker.write, "update", update)
+    monkeypatch.setattr(worker, "_guarded_request", request)
+    job = {"id": "j1", "school_id": "s1", "assessment_id": "a1",
+           "submission_id": "sub1", "data": {"externalReleaseId": "rel1"}}
+    answer = {"id": "ans1", "content": {"text": "Answer"},
+              "source_region_ids": ["r1"]}
+    first = await worker.grade_released_text(Pool(), Storage(), job, answer, QUESTION)
+    if confidence is not None:
+        saved = json.loads(next(iter(objects.values())))
+        assert saved["criteria"][0].get("confidence") == confidence
+    cached = await worker.grade_released_text(Pool(), Storage(), job, answer, QUESTION)
+    assert len(requests) == 1
+    assert cached[0].get("confidence") == (confidence or "low")
+    if confidence is not None:
+        assert cached == first

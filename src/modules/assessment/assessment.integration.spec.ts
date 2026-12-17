@@ -205,6 +205,92 @@ suite(
       return { schoolId, assessment, version, submission, service };
     }
 
+    it('imports unchanged Word with the current parser instead of reusing a legacy job, then deduplicates', async () => {
+      const { service, assessment, schoolId } = await fixture();
+      const m = runner.manager;
+      const mime =
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      const asset = await m.save(
+        E.AssessmentAsset,
+        m.create(E.AssessmentAsset, {
+          schoolId,
+          assessmentId: assessment.id,
+          submissionId: null,
+          purpose: 'marking_guide',
+          originalName: 'exam.docx',
+          declaredMime: mime,
+          verifiedMime: mime,
+          byteSize: 100,
+          sha256: 'a'.repeat(64),
+          sealedKey: 'private/exam.docx',
+          state: 'sealed',
+          uploadExpiresAt: new Date(),
+        }),
+      );
+      const data = {
+        kind: 'official_docx',
+        assetId: asset.id,
+        examCode: '102',
+        sourceSha256: asset.sha256,
+        maxScoreUnits: assessment.maxScoreUnits,
+      };
+      const legacy = await m.save(
+        E.AssessmentJob,
+        m.create(E.AssessmentJob, {
+          schoolId,
+          assessmentId: assessment.id,
+          stage: 'template',
+          scopeKey: `official-docx:v1:${assessment.id}:102:${asset.sha256}:${assessment.maxScoreUnits}`,
+          inputHash: hash(data),
+          data,
+          state: 'succeeded',
+          nextAttemptAt: new Date(),
+          resultRef: { versionId: randomUUID() },
+          routingPolicyHash: hash('vps_colocated:v1'),
+          routingVersion: '1',
+          executionTarget: 'vps_colocated',
+          producerAgent: 'assessment-api',
+        }),
+      );
+      const first = await service.importExam(
+        7,
+        assessment.id,
+        { assetId: asset.id, examCode: '102' },
+        'import-current',
+      );
+      expect(first.jobId).not.toBe(legacy.id);
+      const current = await m.findOneByOrFail(E.AssessmentJob, {
+        id: first.jobId,
+      });
+      expect(current.scopeKey).toContain('official-docx:v2:');
+      expect(current.state).toBe('pending');
+      const repeated = await service.importExam(
+        7,
+        assessment.id,
+        { assetId: asset.id, examCode: '102' },
+        'import-again',
+      );
+      expect(repeated.jobId).toBe(first.jobId);
+      const reuploaded = await m.save(
+        E.AssessmentAsset,
+        m.create(E.AssessmentAsset, {
+          ...asset,
+          id: randomUUID(),
+          sealedKey: 'private/reuploaded.docx',
+        }),
+      );
+      const sameFile = await service.importExam(
+        7,
+        assessment.id,
+        { assetId: reuploaded.id, examCode: '102' },
+        'same-file',
+      );
+      expect(sameFile.jobId).toBe(first.jobId);
+      expect(
+        (await m.findOneByOrFail(E.AssessmentJob, { id: legacy.id })).resultRef,
+      ).toEqual(legacy.resultRef);
+    });
+
     it('keeps a submission assigned to a different printed version when approving a reused code', async () => {
       const { service, assessment, version, submission } = await fixture();
       const official = await service.createVersion(7, assessment.id, {

@@ -7,6 +7,8 @@ and exam code are identical.
 
 from __future__ import annotations
 
+import pytest
+
 from assessment_worker.exam_match import exam_evidence
 
 TEMPLATE = {
@@ -75,3 +77,32 @@ def test_distinguishes_missing_evidence_from_contradictory_evidence():
         exam_evidence(TEMPLATE, [{**FULL, "options": [{"id": "A", "text": "7"}]}])
         == "conflict"
     )
+
+
+@pytest.mark.parametrize("kind,observed,forms", [
+    ("rubric_text", "rubric_table", ["text", "table"]),
+    ("rubric_table", "rubric_text", ["text", "table"]),
+])
+def test_matches_allowed_text_and_table_forms_without_relaxing_printed_text(kind, observed, forms):
+    question = {"questionKey": "II.1", "kind": kind,
+                "text": "So sánh kim loại đen và kim loại màu?",
+                "acceptedAnswerForms": forms}
+    template = {"questions": [question]}
+    fragment = {"questionKey": "II.1", "kind": observed, "text": question["text"]}
+    assert exam_evidence(template, [fragment]) == "match"
+    assert exam_evidence(template, [{**fragment, "text": "So sánh nhựa và cao su?"}]) == "conflict"
+    assert exam_evidence(template, [{"questionKey": "II.1", "kind": observed}]) == "incomplete"
+
+
+@pytest.mark.parametrize("kind,forms", [
+    ("rubric_text", ["text"]), ("rubric_text", None),
+    ("rubric_drawing", ["text", "table", "drawing"]),
+    ("single_choice", ["text", "table"]),
+])
+def test_does_not_treat_other_question_types_or_disallowed_forms_as_equivalent(kind, forms):
+    question = {"questionKey": "II.1", "kind": kind, "text": "Q"}
+    if forms is not None:
+        question["acceptedAnswerForms"] = forms
+    assert exam_evidence({"questions": [question]}, [
+        {"questionKey": "II.1", "kind": "rubric_table", "text": "Q"}
+    ]) == "conflict"

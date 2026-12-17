@@ -1863,7 +1863,9 @@ export class AssessmentService {
           'File Word chưa được xác thực.',
           409,
         );
-      const scopeKey = `official-docx:v1:${id}:${dto.examCode}:${asset.sha256}:${a.maxScoreUnits}`;
+      // v2 imports comparisons as rubric_text with both text/table forms.
+      // Keep v1 jobs immutable while allowing the same Word to be reparsed.
+      const scopeKey = `official-docx:v2:${id}:${dto.examCode}:${asset.sha256}:${a.maxScoreUnits}`;
       const existing = await m.findOneBy(E.AssessmentJob, {
         schoolId: a.schoolId,
         assessmentId: id,

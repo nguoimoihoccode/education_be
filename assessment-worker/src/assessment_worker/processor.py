@@ -1320,6 +1320,28 @@ async def extract_or_grade(
                     for resolved in old_flags
                 ):
                     del flags[position]
+            # Reusing a score also reuses its unresolved confidence warning.
+            # Reconstruct it from criteria too, repairing reviews produced by
+            # older workers that retained the score but dropped the flag.
+            unresolved_confidence = any(
+                entry.get("questionKey") == old.get("questionKey")
+                and entry.get("code") == "low_confidence"
+                and entry.get("resolutionState") != "resolved"
+                for entry in old_flags
+            )
+            if unresolved_confidence or (
+                old.get("source") == "ai"
+                and any(
+                    item.get("confidence") == "low"
+                    for item in old.get("criteria") or []
+                )
+            ):
+                if not any(
+                    entry.get("questionKey") == old.get("questionKey")
+                    and entry.get("code") == "low_confidence"
+                    for entry in flags
+                ):
+                    flags.append(flag("low_confidence", old["questionKey"]))
 
     manifest = {
         "inputRevision": submission["input_revision"],
