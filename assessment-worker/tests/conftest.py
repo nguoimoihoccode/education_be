@@ -74,7 +74,28 @@ CREATE TABLE school_assessments (
   id uuid PRIMARY KEY,
   school_id uuid NOT NULL,
   class_id uuid NOT NULL DEFAULT gen_random_uuid(),
-  subject_id uuid NOT NULL DEFAULT gen_random_uuid()
+  subject_id uuid NOT NULL DEFAULT gen_random_uuid(),
+  max_score_units integer NOT NULL DEFAULT 10000,
+  archived_at timestamptz NULL
+);
+CREATE TABLE school_assessment_exam_versions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  school_id uuid NOT NULL,
+  assessment_id uuid NOT NULL,
+  exam_code text NOT NULL,
+  version_number integer NOT NULL,
+  state text NOT NULL DEFAULT 'draft',
+  document jsonb NOT NULL DEFAULT '{}'::jsonb,
+  question_content_hash text NOT NULL,
+  grading_spec_hash text NOT NULL,
+  source_region_ids jsonb NOT NULL DEFAULT '{}'::jsonb,
+  draft_source text NOT NULL DEFAULT 'teacher',
+  approved_by integer NULL,
+  approved_at timestamptz NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  revision integer NOT NULL DEFAULT 1,
+  UNIQUE (assessment_id, exam_code, version_number)
 );
 CREATE TABLE school_assessment_pilot_scopes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

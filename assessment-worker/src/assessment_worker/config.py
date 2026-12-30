@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Mapping
 from urllib.parse import quote
 
-VALID_STAGES = ("seal", "extract", "grade", "export")
+VALID_STAGES = ("seal", "template", "extract", "grade", "export")
 
 
 class ConfigError(RuntimeError):

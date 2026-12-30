@@ -7,7 +7,9 @@ key layout, checksum and mime checks under test are the shipped ones.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
+import json
 import os
 import time
 import uuid
@@ -15,10 +17,11 @@ from pathlib import Path
 
 import pytest
 
+from assessment_worker import processor as processor_module
 from assessment_worker.config import WorkerConfig
 from assessment_worker.db import jobs
 from assessment_worker.main import Worker
-from assessment_worker.processor import process
+from assessment_worker.processor import DOCX_MIME, process
 from assessment_worker.storage import AssessmentStorage, storage_key
 
 pytestmark = pytest.mark.skipif(
@@ -327,15 +330,115 @@ async def test_the_loop_claims_processes_and_stops_on_signal(
 
 
 async def test_a_stage_this_worker_cannot_run_is_rejected(pool, tmp_path, storage):
-    # All four real stages are implemented, so the guard is pinned with a name
-    # that never appears in VALID_STAGES.
+    # Every claimable stage is implemented; pin the guard with a name that
+    # never appears in VALID_STAGES.
     with pytest.raises(jobs.JobError, match="unsupported_job_stage"):
         await process(
             pool,
             storage,
             tmp_path,
-            {"stage": "template", "school_id": str(uuid.uuid4())},
+            {"stage": "prepare", "school_id": str(uuid.uuid4())},
         )
+
+
+async def test_template_job_imports_official_docx_into_a_draft_version(
+    pool, tmp_path, storage, s3, monkeypatch
+):
+    doc = json.loads(
+        (
+            Path(__file__).resolve().parents[2]
+            / "docs"
+            / "assessment"
+            / "contracts"
+            / "technology-8-template.example.json"
+        ).read_text("utf-8")
+    )
+    imported = {
+        "document": doc,
+        "warnings": ["check pages"],
+        "source": {"docx-I.1": "printed question 1"},
+    }
+    calls = []
+
+    async def fake_import(raw, exam_code, max_units):
+        calls.append((raw, exam_code, max_units))
+        return imported
+
+    monkeypatch.setattr(processor_module, "import_official_exam", fake_import)
+    docx = b"PK\x03\x04synthetic-docx-bytes"
+    digest = hashlib.sha256(docx).hexdigest()
+    school_id, assessment_id = str(uuid.uuid4()), str(uuid.uuid4())
+    asset_id = str(uuid.uuid4())
+    sealed_key = storage_key(school_id, assessment_id, asset_id, "sealed")
+    await pool.execute(
+        "INSERT INTO school_assessments (id,school_id,max_score_units) VALUES ($1,$2,10000)",
+        assessment_id,
+        school_id,
+    )
+    await pool.execute(
+        """INSERT INTO school_assessment_assets
+                (id,school_id,assessment_id,purpose,original_name,declared_mime,
+                 verified_mime,byte_size,sha256,sealed_key,state)
+            VALUES ($1,$2,$3,'marking_guide','exam.docx',$4,$4,$5,$6,$7,'sealed')""",
+        asset_id,
+        school_id,
+        assessment_id,
+        DOCX_MIME,
+        len(docx),
+        digest,
+        sealed_key,
+    )
+    s3.objects[(BUCKET, sealed_key)] = docx
+    job_id = str(
+        await pool.fetchval(
+            """INSERT INTO school_assessment_jobs
+                    (school_id,assessment_id,stage,scope_key,input_hash,data,
+                     routing_policy_hash,producer_agent)
+                VALUES ($1,$2,'template','official-docx:v2','hash',$3::jsonb,'policy','api')
+                RETURNING id""",
+            school_id,
+            assessment_id,
+            {
+                "kind": "official_docx",
+                "assetId": asset_id,
+                "examCode": "102",
+                "sourceSha256": digest,
+                "maxScoreUnits": 10000,
+            },
+        )
+    )
+    worker = Worker(
+        WorkerConfig(
+            workspace=tmp_path,
+            heartbeat=tmp_path / "heartbeat",
+            stages=("template",),
+            pool_max_size=2,
+        ),
+        pool,
+        storage,
+    )
+    claimed = await jobs.claim_next(pool, owner="w", stages=["template"])
+    assert claimed is not None
+    await worker._execute(claimed)
+
+    row = await pool.fetchrow(
+        "SELECT state,result_ref FROM school_assessment_jobs WHERE id=$1",
+        job_id,
+    )
+    assert row["state"] == "succeeded"
+    assert row["result_ref"]["warnings"] == ["check pages"]
+    assert row["result_ref"]["source"] == imported["source"]
+    version = await pool.fetchrow(
+        "SELECT * FROM school_assessment_exam_versions WHERE id=$1",
+        row["result_ref"]["versionId"],
+    )
+    assert version["state"] == "draft"
+    assert version["draft_source"] == "official"
+    assert version["version_number"] == 1
+    assert version["exam_code"] == "102"
+    assert version["document"] == doc
+    assert version["source_region_ids"] == ["docx-I.1"]
+    assert calls == [(docx, "102", 10000)]
 
 
 SNAPSHOT = {

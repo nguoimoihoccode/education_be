@@ -168,6 +168,36 @@ async def check_inference() -> None:
         raise JobError("inference_unavailable")
 
 
+async def import_official_exam(
+    data: bytes, exam_code: str, max_score_units: int
+) -> dict[str, Any]:
+    """``runtime/inference.ts:195`` — parse an official DOCX without a model call."""
+    text = await _post(
+        inference_config(),
+        "/v1/import-exam",
+        {
+            "data": base64.b64encode(data).decode("ascii"),
+            "examCode": exam_code,
+            "maxScoreUnits": max_score_units,
+        },
+        30000,
+    )
+    try:
+        result = json.loads(text)
+    except ValueError:
+        raise JobError("exam_import_response_invalid") from None
+    if (
+        not isinstance(result, dict)
+        or not result.get("document")
+        or not isinstance(result.get("warnings"), list)
+        or any(not isinstance(warning, str) for warning in result["warnings"])
+        or not isinstance(result.get("source"), dict)
+        or any(not isinstance(value, str) for value in result["source"].values())
+    ):
+        raise JobError("exam_import_response_invalid")
+    return result
+
+
 async def run_local_inference(
     instruction: str,
     input: Any,

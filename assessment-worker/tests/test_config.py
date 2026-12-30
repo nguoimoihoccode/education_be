@@ -55,13 +55,24 @@ def test_stages_accept_commas_and_spaces(tmp_path):
     assert config.stages == ("seal", "extract", "grade")
 
 
+def test_template_stage_is_accepted(tmp_path):
+    config = WorkerConfig.from_env(
+        {
+            "ASSESSMENT_ENABLED": "true",
+            "ASSESSMENT_WORKSPACE_PATH": str(tmp_path),
+            "ASSESSMENT_WORKER_PYTHON_STAGES": "seal,template,extract,grade,export",
+        }
+    )
+    assert config.stages == ("seal", "template", "extract", "grade", "export")
+
+
 def test_unknown_stage_is_rejected(tmp_path):
-    with pytest.raises(ConfigError, match="unsupported_python_stages:template"):
+    with pytest.raises(ConfigError, match="unsupported_python_stages:aggregate"):
         WorkerConfig.from_env(
             {
                 "ASSESSMENT_ENABLED": "true",
                 "ASSESSMENT_WORKSPACE_PATH": str(tmp_path),
-                "ASSESSMENT_WORKER_PYTHON_STAGES": "template",
+                "ASSESSMENT_WORKER_PYTHON_STAGES": "aggregate",
             }
         )
 
