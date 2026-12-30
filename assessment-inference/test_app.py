@@ -163,3 +163,191 @@ class AssessmentInferenceTest(unittest.TestCase):
         response = self.client.post("/v1/generate", headers=HEADERS, content=b"x" * (24 * 1024 * 1024 + 1))
         self.assertEqual(response.status_code, 413)
         self.assertEqual(self.requests, [])
+
+    def test_model_provider_switch_serves_deepseek_with_images(self):
+        self.upstream = httpx.Response(200, json={
+            "choices": [{"finish_reason": "stop", "message": {"content": '{"ok": true}'}}],
+        })
+        with patch.dict(os.environ, {
+            "ASSESSMENT_INFERENCE_MODE": "local",
+            "ASSESSMENT_MODEL_PROVIDER": "deepseek",
+            "ASSESSMENT_DEEPSEEK_MODEL": "deepseek-vl",
+            "ASSESSMENT_DEEPSEEK_API_KEY": "deepseek-secret",
+        }):
+            response = self.client.post("/v1/generate-local", headers=HEADERS, json={
+                "instruction": "Read", "inputJson": '{"pageNumber":1}',
+                "images": PAYLOAD["images"], "maxOutputTokens": 512,
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()["choices"][0]["message"]["content"], '{"ok": true}'
+        )
+        request = self.requests[0]
+        self.assertEqual(str(request.url), "https://api.deepseek.com/chat/completions")
+        self.assertEqual(request.headers["authorization"], "Bearer deepseek-secret")
+        body = json.loads(request.content)
+        self.assertEqual(body["model"], "deepseek-vl")
+        self.assertEqual(body["messages"][0]["content"], "Read")
+        self.assertEqual(
+            body["messages"][1]["content"][1]["image_url"]["url"],
+            "data:image/jpeg;base64,eA==",
+        )
+
+    def test_model_provider_switch_normalizes_gemini_for_worker(self):
+        self.upstream = httpx.Response(200, json={
+            "candidates": [{
+                "finishReason": "STOP",
+                "content": {"parts": [{"text": '{"ok": true}'}]},
+            }],
+            "usageMetadata": {
+                "promptTokenCount": 12,
+                "candidatesTokenCount": 5,
+            },
+        })
+        with patch.dict(os.environ, {
+            "ASSESSMENT_INFERENCE_MODE": "local",
+            "ASSESSMENT_MODEL_PROVIDER": "gemini",
+            "ASSESSMENT_GOOGLE_MODEL": "gemini-2.5-flash",
+            "ASSESSMENT_GOOGLE_API_KEY": "google-secret",
+        }):
+            response = self.client.post("/v1/generate-local", headers=HEADERS, json={
+                "instruction": "Read", "inputJson": "{}",
+                "images": PAYLOAD["images"], "maxOutputTokens": 512,
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        normalized = response.json()
+        self.assertEqual(normalized["choices"][0], {
+            "finish_reason": "stop",
+            "message": {"content": '{"ok": true}'},
+        })
+        self.assertEqual(
+            normalized["usage"], {"prompt_tokens": 12, "completion_tokens": 5}
+        )
+        request = self.requests[0]
+        self.assertEqual(request.url.host, "generativelanguage.googleapis.com")
+        self.assertEqual(request.headers["x-goog-api-key"], "google-secret")
+        body = json.loads(request.content)
+        self.assertEqual(body["contents"][0]["parts"][1]["inlineData"]["data"], "eA==")
+
+    def test_model_provider_switch_fails_closed_without_settings(self):
+        cases = [
+            (
+                "deepseek",
+                {
+                    "ASSESSMENT_MODEL_PROVIDER": "deepseek",
+                    "ASSESSMENT_DEEPSEEK_MODEL": "",
+                    "ASSESSMENT_DEEPSEEK_API_KEY": "x",
+                },
+                "model_provider_configuration_required",
+            ),
+            (
+                "google",
+                {
+                    "ASSESSMENT_MODEL_PROVIDER": "google",
+                    "ASSESSMENT_GOOGLE_MODEL": "gemini-x",
+                    "ASSESSMENT_GOOGLE_API_KEY": "",
+                },
+                "model_provider_configuration_required",
+            ),
+            (
+                "unknown",
+                {"ASSESSMENT_MODEL_PROVIDER": "openai"},
+                "model_provider_invalid",
+            ),
+        ]
+        for name, env, detail in cases:
+            with self.subTest(provider=name), patch.dict(os.environ, env):
+                response = self.client.post("/v1/generate-local", headers=HEADERS, json={
+                    "instruction": "Read", "inputJson": "{}",
+                    "images": [], "maxOutputTokens": 512,
+                })
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.json()["detail"], detail)
+        self.assertEqual(self.requests, [])
+
+    def test_model_provider_switch_marks_non_stop_as_incomplete(self):
+        self.upstream = httpx.Response(200, json={
+            "candidates": [{
+                "finishReason": "MAX_TOKENS",
+                "content": {"parts": [{"text": "partial"}]},
+            }],
+        })
+        with patch.dict(os.environ, {
+            "ASSESSMENT_MODEL_PROVIDER": "google",
+            "ASSESSMENT_GOOGLE_MODEL": "gemini-x",
+            "ASSESSMENT_GOOGLE_API_KEY": "key",
+        }):
+            response = self.client.post("/v1/generate-local", headers=HEADERS, json={
+                "instruction": "Read", "inputJson": "{}",
+                "images": [], "maxOutputTokens": 512,
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["choices"][0]["finish_reason"], "length")
+
+    def test_deepseek_anthropic_gateway_uses_messages_and_images(self):
+        self.upstream = httpx.Response(200, json={
+            "type": "message",
+            "content": [
+                {"type": "thinking", "thinking": "ignored"},
+                {"type": "text", "text": '{"ok": true}'},
+            ],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 20, "output_tokens": 7},
+        })
+        with patch.dict(os.environ, {
+            "ASSESSMENT_INFERENCE_MODE": "local",
+            "ASSESSMENT_MODEL_PROVIDER": "deepseek",
+            "ASSESSMENT_DEEPSEEK_PROTOCOL": "anthropic",
+            "ASSESSMENT_DEEPSEEK_BASE_URL": "https://gateway.example/",
+            "ASSESSMENT_DEEPSEEK_MODEL": "deepseek-v4.1-flash",
+            "ASSESSMENT_DEEPSEEK_API_KEY": "proxy-secret",
+        }):
+            response = self.client.post("/v1/generate-local", headers=HEADERS, json={
+                "instruction": "Read", "inputJson": '{"pageNumber":1}',
+                "images": PAYLOAD["images"], "maxOutputTokens": 2048,
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        normalized = response.json()
+        self.assertEqual(normalized["choices"][0], {
+            "finish_reason": "stop",
+            "message": {"content": '{"ok": true}'},
+        })
+        self.assertEqual(
+            normalized["usage"], {"prompt_tokens": 20, "completion_tokens": 7}
+        )
+        request = self.requests[0]
+        self.assertEqual(str(request.url), "https://gateway.example/v1/messages")
+        self.assertEqual(request.headers["authorization"], "Bearer proxy-secret")
+        self.assertEqual(request.headers["anthropic-version"], "2023-06-01")
+        body = json.loads(request.content)
+        self.assertEqual(body["model"], "deepseek-v4.1-flash")
+        self.assertEqual(body["system"], "Read")
+        self.assertEqual(body["max_tokens"], 2048)
+        self.assertEqual(body["messages"][0]["content"][0], {
+            "type": "image",
+            "source": {"type": "base64", "media_type": "image/jpeg", "data": "eA=="},
+        })
+        self.assertEqual(
+            body["messages"][0]["content"][1],
+            {"type": "text", "text": '{"pageNumber":1}'},
+        )
+
+    def test_deepseek_openai_custom_base_url(self):
+        self.upstream = httpx.Response(200, json={
+            "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}],
+        })
+        with patch.dict(os.environ, {
+            "ASSESSMENT_MODEL_PROVIDER": "deepseek",
+            "ASSESSMENT_DEEPSEEK_PROTOCOL": "openai",
+            "ASSESSMENT_DEEPSEEK_BASE_URL": "https://llm.example/v1",
+            "ASSESSMENT_DEEPSEEK_MODEL": "deepseek-chat",
+            "ASSESSMENT_DEEPSEEK_API_KEY": "key",
+        }):
+            response = self.client.post("/v1/generate-local", headers=HEADERS, json={
+                "instruction": "Read", "inputJson": "{}",
+                "images": [], "maxOutputTokens": 512,
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            str(self.requests[0].url), "https://llm.example/v1/chat/completions"
+        )

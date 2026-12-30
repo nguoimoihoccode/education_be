@@ -38,6 +38,8 @@ PREFLIGHT_ERRORS = frozenset(
         "provider_dialect_invalid",
         "reasoning_policy_unsupported",
         "local_model_unavailable",
+        "model_provider_invalid",
+        "model_provider_configuration_required",
     }
 )
 
@@ -47,6 +49,7 @@ UPSTREAM_ERRORS = frozenset(
         "provider_unavailable",
         "provider_redirect_denied",
         "provider_response_limit",
+        "provider_output_invalid",
     }
 )
 

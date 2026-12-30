@@ -6,7 +6,7 @@ Giữ `ASSESSMENT_ENABLED=false`, `ASSESSMENT_QUEUE_REDIS_URL=` và `ASSESSMENT_
 
 - `../.env.prod.example`: S3 endpoint HTTPS, region, private bucket và credentials hạ tầng. Chép riêng nhóm ASSESSMENT_* vào file runtime đang dùng, giữ nguyên cấu hình DB/auth hiện có.
 - `../.env.assessment-worker.example`: chứa `ASSESSMENT_AUDIT_SEED` và token nội bộ `ASSESSMENT_INFERENCE_TOKEN`.
-- `../.env.assessment-inference.example`: chứa cùng token và địa chỉ, tên, token tùy chọn của model nội bộ. Máy phục vụ model phải nằm trong mạng riêng `assessment-inference-net`.
+- `../.env.assessment-inference.example`: chứa cùng token, switch `ASSESSMENT_MODEL_PROVIDER=local|google|gemini|deepseek`, và cấu hình model/key tương ứng. Với `local`, máy phục vụ model phải nằm trong mạng riêng `assessment-inference-net`; `google`/`deepseek` gửi prompt và ảnh trang ra API nhà cung cấp nên chỉ dùng tạm khi đã chấp nhận điều kiện dữ liệu.
 - `../.env.assessment-external-grading.example`: chỉ dùng cho tuyến chấm văn bản đã được phê duyệt. Cổng giữ khóa API ngoài, mặc định tắt và có Compose profile riêng. Khóa model công cộng nằm ngoài file của worker và service đọc ảnh.
 - Tạo token và audit seed bằng hai lần gọi riêng `openssl rand -hex 32`. Chép token vào cả hai file runtime, giữ seed ổn định qua deploy và đặt quyền 600.
 - `../docs/assessment/contracts/agent-routing.example.json`: mẫu chọn model theo vai trò, hạn mức và giá. Khi chuẩn bị pilot, sao chép thành `assessment-config/routing.json` rồi cập nhật theo model/project thực tế. Mẫu hiện là `design_only`, qualityGate chưa qua benchmark; điền khóa không tự biến mẫu thành cấu hình được phép chạy.
