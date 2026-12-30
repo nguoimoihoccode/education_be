@@ -18,4 +18,10 @@ export interface AssessmentStoragePort {
     sealedKey: string;
     verifiedMime?: string | null;
   }): Promise<{ url: string; expiresAt: string }>;
+  acceptUpload?(
+    token: string,
+    bytes: Buffer,
+    mime: string,
+    size: number,
+  ): Promise<void>;
 }

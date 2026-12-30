@@ -92,10 +92,14 @@ services:
       ASSESSMENT_S3_ACCESS_KEY_ID: ${ASSESSMENT_S3_ACCESS_KEY_ID:-}
       ASSESSMENT_S3_SECRET_ACCESS_KEY: ${ASSESSMENT_S3_SECRET_ACCESS_KEY:-}
       ASSESSMENT_S3_FORCE_PATH_STYLE: ${ASSESSMENT_S3_FORCE_PATH_STYLE:-false}
+      ASSESSMENT_LOCAL_STORAGE_DIR: ${ASSESSMENT_LOCAL_STORAGE_DIR:-/app/assessment-storage}
+      ASSESSMENT_LOCAL_UPLOAD_SECRET: ${ASSESSMENT_LOCAL_UPLOAD_SECRET:-}
+      ASSESSMENT_LOCAL_UPLOAD_URL: ${ASSESSMENT_LOCAL_UPLOAD_URL:-/api/assessments/local-uploads}
       ASSESSMENT_ROUTING_CONFIG_PATH: ${ASSESSMENT_ROUTING_CONFIG_PATH:-}
     volumes:
       - ./keys:/app/keys:ro
       - ${ASSESSMENT_CONFIG_DIR:-./assessment-config}:/app/assessment-config:ro
+      - ${ASSESSMENT_STORAGE_HOST_DIR:-./assessment-storage}:/app/assessment-storage
     expose:
       - "3000"
     healthcheck:
@@ -269,6 +273,7 @@ services:
       ASSESSMENT_S3_ACCESS_KEY_ID: ${ASSESSMENT_S3_ACCESS_KEY_ID:-}
       ASSESSMENT_S3_SECRET_ACCESS_KEY: ${ASSESSMENT_S3_SECRET_ACCESS_KEY:-}
       ASSESSMENT_S3_FORCE_PATH_STYLE: ${ASSESSMENT_S3_FORCE_PATH_STYLE:-false}
+      ASSESSMENT_LOCAL_STORAGE_DIR: ${ASSESSMENT_LOCAL_STORAGE_DIR:-/app/assessment-storage}
       ASSESSMENT_ROUTING_CONFIG_PATH: ${ASSESSMENT_ROUTING_CONFIG_PATH:-}
       ASSESSMENT_INFERENCE_URL: http://assessment-inference:8000
       ASSESSMENT_WORKSPACE_PATH: /app/workspace
@@ -279,6 +284,7 @@ services:
     volumes:
       - assessment-workspace-py:/app/workspace
       - ${ASSESSMENT_CONFIG_DIR:-./assessment-config}:/app/assessment-config:ro
+      - ${ASSESSMENT_STORAGE_HOST_DIR:-./assessment-storage}:/app/assessment-storage
     read_only: true
     # Small process temp only; PDF/image work goes on the workspace volume,
     # which the image also points TMPDIR at.

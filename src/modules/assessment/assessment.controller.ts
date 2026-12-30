@@ -14,8 +14,13 @@ import {
   Header,
   HttpCode,
   StreamableFile,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
+import { memoryStorage } from 'multer';
+import { Public } from '../../common/decorators/public.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { SCHOOL_ADMIN_ROLES, UserRole } from '../../common/enums/roles.enum';
@@ -83,6 +88,22 @@ export class AssessmentController {
   setPilotScope(@Req() req: RequestWithUser, @Body() dto: D.PilotScopeDto) {
     const actor = requireUserId(req);
     return this.service.setPilotScope(actor, dto);
+  }
+  @Post('local-uploads')
+  @Public()
+  @Throttle({ default: { limit: 300, ttl: 60000 } })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 55 * 1024 * 1024, files: 1 },
+    }),
+  )
+  @Header('Cache-Control', 'private, no-store')
+  localUpload(
+    @Body() body: Record<string, string>,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    return this.service.acceptLocalUpload(body ?? {}, file);
   }
   @Post('')
   @Header('Cache-Control', 'private, no-store')

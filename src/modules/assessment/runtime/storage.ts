@@ -8,7 +8,15 @@ import {
 } from '@aws-sdk/client-s3';
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { createHash, randomUUID, randomBytes } from 'node:crypto';
+import {
+  createHash,
+  createHmac,
+  randomUUID,
+  randomBytes,
+  timingSafeEqual,
+} from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import * as path from 'node:path';
 import JSZip from 'jszip';
 import type { AssessmentStoragePort } from '../assessment.ports';
 export const DOCX_MIME =
@@ -41,6 +49,105 @@ export function detectDocumentMime(b: Buffer): string {
 @Injectable()
 export class AssessmentStorage implements AssessmentStoragePort {
   private client?: S3Client;
+  private get localDriver(): boolean {
+    return process.env.ASSESSMENT_STORAGE_DRIVER === 'local';
+  }
+  private localRoot(): string {
+    return path.resolve(
+      process.env.ASSESSMENT_LOCAL_STORAGE_DIR || '/app/assessment-storage',
+    );
+  }
+  private localPath(key: string): string {
+    if (!key || key.startsWith('/') || key.includes('\\'))
+      throw new Error('invalid_object_key');
+    const parts = key.split('/');
+    if (parts.some((part) => !part || part === '.' || part === '..'))
+      throw new Error('invalid_object_key');
+    const root = this.localRoot();
+    const target = path.resolve(root, ...parts);
+    if (target !== root && !target.startsWith(root + path.sep))
+      throw new Error('invalid_object_key');
+    return target;
+  }
+  private localSecret(): string {
+    const secret = process.env.ASSESSMENT_LOCAL_UPLOAD_SECRET;
+    if (!secret || secret.length < 32)
+      throw new ServiceUnavailableException(
+        'assessment_storage_upload_secret_required',
+      );
+    return secret;
+  }
+  private signLocalUpload(payload: Record<string, unknown>): string {
+    const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    const signature = createHmac('sha256', this.localSecret())
+      .update(encoded)
+      .digest('base64url');
+    return `${encoded}.${signature}`;
+  }
+  private verifyLocalUpload(token: string) {
+    const [encoded, signature, extra] = token.split('.');
+    if (!encoded || !signature || extra !== undefined)
+      throw new Error('upload_token_invalid');
+    const expected = createHmac('sha256', this.localSecret())
+      .update(encoded)
+      .digest('base64url');
+    const actualBuffer = Buffer.from(signature);
+    const expectedBuffer = Buffer.from(expected);
+    if (
+      actualBuffer.length !== expectedBuffer.length ||
+      !timingSafeEqual(actualBuffer, expectedBuffer)
+    )
+      throw new Error('upload_token_invalid');
+    let payload: any;
+    try {
+      payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    } catch {
+      throw new Error('upload_token_invalid');
+    }
+    if (
+      !payload ||
+      typeof payload.key !== 'string' ||
+      typeof payload.mime !== 'string' ||
+      !Number.isSafeInteger(payload.size) ||
+      !Number.isSafeInteger(payload.expiresAt)
+    )
+      throw new Error('upload_token_invalid');
+    if (payload.expiresAt <= Date.now())
+      throw new Error('upload_token_expired');
+    if (
+      !payload.key.startsWith('assessment/') ||
+      !payload.key.includes('/staging/') ||
+      payload.key.includes('..')
+    )
+      throw new Error('upload_token_invalid');
+    return payload as {
+      key: string;
+      mime: string;
+      size: number;
+      expiresAt: number;
+    };
+  }
+  private async writeLocal(key: string, bytes: Buffer): Promise<void> {
+    const file = this.localPath(key);
+    await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    const temp = `${file}.${randomUUID()}.tmp`;
+    await fs.writeFile(temp, bytes, { mode: 0o600 });
+    await fs.rename(temp, file);
+  }
+  async acceptUpload(
+    token: string,
+    bytes: Buffer,
+    mime: string,
+    size: number,
+  ): Promise<void> {
+    if (!this.localDriver)
+      throw new ServiceUnavailableException('local_upload_unavailable');
+    const payload = this.verifyLocalUpload(token);
+    if (bytes.length !== payload.size || size !== payload.size)
+      throw new Error('upload_size_mismatch');
+    if (mime !== payload.mime) throw new Error('upload_mime_mismatch');
+    await this.writeLocal(payload.key, bytes);
+  }
   private get bucket(): string {
     const bucket = process.env.ASSESSMENT_S3_BUCKET;
     if (!bucket)
@@ -100,6 +207,22 @@ export class AssessmentStorage implements AssessmentStoragePort {
       asset.byteSize > cap
     )
       throw new Error('document_size_invalid');
+    if (this.localDriver) {
+      const expiresAt = new Date(Date.now() + 900000).toISOString();
+      const token = this.signLocalUpload({
+        key,
+        mime: asset.declaredMime,
+        size: asset.byteSize,
+        expiresAt: Date.parse(expiresAt),
+      });
+      return {
+        url:
+          process.env.ASSESSMENT_LOCAL_UPLOAD_URL ||
+          '/api/assessments/local-uploads',
+        fields: { token },
+        expiresAt,
+      };
+    }
     const post = await createPresignedPost(this.s3(), {
       Bucket: this.bucket,
       Key: key,
@@ -119,6 +242,11 @@ export class AssessmentStorage implements AssessmentStoragePort {
       asset.sealedKey.includes('/staging/')
     )
       throw new Error('invalid_sealed_key');
+    if (this.localDriver)
+      return {
+        url: '',
+        expiresAt: new Date(Date.now() + 300000).toISOString(),
+      };
     const url = await getSignedUrl(
       this.s3(),
       new GetObjectCommand({
@@ -132,6 +260,16 @@ export class AssessmentStorage implements AssessmentStoragePort {
     return { url, expiresAt: new Date(Date.now() + 300000).toISOString() };
   }
   async read(key: string, limit = 50 * 1024 * 1024): Promise<Buffer> {
+    if (this.localDriver) {
+      const file = this.localPath(key);
+      const stat = await fs.stat(file).catch(() => {
+        throw new Error('document_not_found');
+      });
+      if (stat.size > limit) throw new Error('document_size_invalid');
+      const bytes = await fs.readFile(file);
+      if (bytes.length > limit) throw new Error('document_size_invalid');
+      return bytes;
+    }
     const response = await this.s3().send(
       new GetObjectCommand({ Bucket: this.bucket, Key: key }),
     );
@@ -147,6 +285,10 @@ export class AssessmentStorage implements AssessmentStoragePort {
     return Buffer.concat(chunks);
   }
   async put(key: string, bytes: Buffer, mime: string): Promise<string | null> {
+    if (this.localDriver) {
+      await this.writeLocal(key, bytes);
+      return null;
+    }
     const response = await this.s3().send(
       new PutObjectCommand({
         Bucket: this.bucket,
@@ -196,6 +338,19 @@ export class AssessmentStorage implements AssessmentStoragePort {
   async ready(): Promise<void> {
     const key = `assessment/readiness/${randomUUID()}`;
     const bytes = randomBytes(32);
+    if (this.localDriver) {
+      const file = this.localPath(key);
+      try {
+        await this.writeLocal(key, bytes);
+        const back = await fs.readFile(file);
+        if (!back.equals(bytes)) throw new Error('canary_invalid');
+      } catch {
+        throw new Error('storage_unreachable');
+      } finally {
+        await fs.unlink(file).catch(() => undefined);
+      }
+      return;
+    }
     let attemptedWrite = false;
     let version: string | undefined;
     try {

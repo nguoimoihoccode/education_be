@@ -1,4 +1,7 @@
 import JSZip from 'jszip';
+import { promises as fs } from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 import { AssessmentStorage, detectDocumentMime, storageKey } from './storage';
 describe('private assessment storage', () => {
@@ -139,6 +142,81 @@ describe('official marking guide uploads', () => {
       storage.seal({ ...asset, purpose: 'student_work' }),
     ).rejects.toThrow('unsupported_document');
   });
+
+  it('stores, seals and reads files through the local driver', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'assessment-local-'));
+    const previous = {
+      driver: process.env.ASSESSMENT_STORAGE_DRIVER,
+      dir: process.env.ASSESSMENT_LOCAL_STORAGE_DIR,
+      secret: process.env.ASSESSMENT_LOCAL_UPLOAD_SECRET,
+      url: process.env.ASSESSMENT_LOCAL_UPLOAD_URL,
+    };
+    process.env.ASSESSMENT_STORAGE_DRIVER = 'local';
+    process.env.ASSESSMENT_LOCAL_STORAGE_DIR = root;
+    process.env.ASSESSMENT_LOCAL_UPLOAD_SECRET = 's'.repeat(32);
+    try {
+      const id = 'aaaa0000-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+      const storage = new AssessmentStorage();
+      const bean = Buffer.from('%PDF-1.7 local');
+      const upload = await storage.createUpload({
+        id,
+        schoolId: id,
+        assessmentId: id,
+        declaredMime: 'application/pdf',
+        byteSize: bean.length,
+        stagingKey: storageKey(id, id, id, 'staging'),
+      });
+      expect(upload.url).toBe('/api/assessments/local-uploads');
+      expect(upload.fields.token).toContain('.');
+      await storage.acceptUpload(
+        upload.fields.token,
+        bean,
+        'application/pdf',
+        bean.length,
+      );
+      await expect(
+        storage.acceptUpload(
+          upload.fields.token,
+          BeanWithSize(bean),
+          'image/jpeg',
+          bean.length,
+        ),
+      ).rejects.toThrow('upload_mime_mismatch');
+      const sealed = await storage.seal({
+        id,
+        schoolId: id,
+        assessmentId: id,
+        stagingKey: storageKey(id, id, id, 'staging'),
+        byteSize: bean.length,
+        declaredMime: 'application/pdf',
+        purpose: 'student_work',
+      });
+      expect(sealed.verifiedMime).toBe('application/pdf');
+      expect(await storage.read(sealed.sealedKey)).toEqual(bean);
+      await expect(storage.ready()).resolves.toBeUndefined();
+      await expect(storage.read('assessment/../../etc/passwd')).rejects.toThrow(
+        'invalid_object_key',
+      );
+    } finally {
+      if (previous.driver === undefined)
+        delete process.env.ASSESSMENT_STORAGE_DRIVER;
+      else process.env.ASSESSMENT_STORAGE_DRIVER = previous.driver;
+      if (previous.dir === undefined)
+        delete process.env.ASSESSMENT_LOCAL_STORAGE_DIR;
+      else process.env.ASSESSMENT_LOCAL_STORAGE_DIR = previous.dir;
+      if (previous.secret === undefined)
+        delete process.env.ASSESSMENT_LOCAL_UPLOAD_SECRET;
+      else process.env.ASSESSMENT_LOCAL_UPLOAD_SECRET = previous.secret;
+      if (previous.url === undefined)
+        delete process.env.ASSESSMENT_LOCAL_UPLOAD_URL;
+      else process.env.ASSESSMENT_LOCAL_UPLOAD_URL = previous.url;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  function BeanWithSize(bytes: Buffer) {
+    return Buffer.from(bytes);
+  }
 
   it('rejects a ZIP lacking the DOCX document parts', async () => {
     const zip = new JSZip();

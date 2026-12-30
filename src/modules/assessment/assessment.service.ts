@@ -1247,6 +1247,39 @@ export class AssessmentService {
       uploadExpiresAt: new Date(0),
     });
   }
+  async acceptLocalUpload(
+    fields: Record<string, string>,
+    file?: { buffer: Buffer; mimetype?: string; size?: number },
+  ) {
+    this.ready();
+    if (!this.storage?.acceptUpload)
+      assessmentError(
+        'ASSESSMENT_NOT_READY',
+        'Local upload is not configured',
+        503,
+      );
+    const token = fields?.token;
+    if (typeof token !== 'string' || !token || !file?.buffer)
+      assessmentError(
+        'ASSESSMENT_INVALID_INPUT',
+        'Missing upload token or file',
+      );
+    try {
+      await this.storage.acceptUpload(
+        token,
+        file.buffer,
+        file.mimetype ?? '',
+        file.size ?? file.buffer.length,
+      );
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      assessmentError(
+        'ASSESSMENT_INVALID_INPUT',
+        error instanceof Error ? error.message : 'Upload rejected',
+      );
+    }
+    return { ok: true };
+  }
   async upload(actor: number, id: string, d: D.UploadDto) {
     return this.db.transaction(async (m) => {
       const a = await this.getAssessment(actor, id, m, true);
