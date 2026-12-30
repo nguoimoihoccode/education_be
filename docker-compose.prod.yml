@@ -187,6 +187,8 @@ services:
       retries: 3
     networks:
       - assessment-inference-net
+      # Outbound HTTPS for the explicit ASSESSMENT_MODEL_PROVIDER switch only.
+      - assessment-inference-egress
     logging:
       driver: json-file
       options:
@@ -315,6 +317,8 @@ networks:
   assessment-inference-net:
     driver: bridge
     internal: true
+  assessment-inference-egress:
+    driver: bridge
   assessment-external-grading-net:
     driver: bridge
     internal: true

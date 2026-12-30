@@ -55,8 +55,14 @@ class AssessmentComposePrivacyTest(unittest.TestCase):
         inference = services["assessment-inference"]
         gateway = services["assessment-external-grading"]
         worker = services["assessment-worker"]
-        self.assertEqual(set(inference["networks"]), {"assessment-inference-net"})
+        self.assertEqual(set(inference["networks"]), {
+            "assessment-inference-net", "assessment-inference-egress",
+        })
         self.assertTrue(networks["assessment-inference-net"]["internal"])
+        self.assertFalse(networks["assessment-inference-egress"].get("internal", False))
+        self.assertEqual({name for name, service in services.items()
+                          if "assessment-inference-egress" in service.get("networks", {})},
+                         {"assessment-inference"})
         self.assertEqual(inference["environment"]["ASSESSMENT_INFERENCE_MODE"], "local")
         self.assertEqual(set(gateway["networks"]), {
             "assessment-external-grading-net", "assessment-external-egress-net",
