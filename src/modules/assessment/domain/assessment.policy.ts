@@ -195,6 +195,19 @@ export function assertReviewPublishable(
   assertRevision(review.inputManifest?.examVersionId, submission.examVersionId);
   normalizeScore(review.earnedUnits, max);
 }
+/**
+ * Blocking flags a teacher may resolve with a reasoned score even when the
+ * result has no source region: the reader found no answer (or no readable
+ * answer) on the paper, so the teacher's confirmed score is the evidence
+ * (BUG-QT-09). Other flags still require an evidenced result.
+ */
+const EVIDENCE_FREE_FLAG_CODES = new Set([
+  'answer_not_found',
+  'unreadable_evidence',
+]);
+export function isEvidenceFreeFlag(code: unknown): boolean {
+  return typeof code === 'string' && EVIDENCE_FREE_FLAG_CODES.has(code);
+}
 /** Case, spacing and trailing punctuation do not change a short answer; Vietnamese accents do. */
 export function normalizeShortAnswer(value: string): string {
   return value

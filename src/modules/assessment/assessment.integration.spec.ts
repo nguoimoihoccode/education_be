@@ -440,6 +440,162 @@ suite(
         }),
       ).toBe(1);
     });
+    async function missingAnswerFixture(
+      flags: any[] = [
+        {
+          code: 'answer_not_found',
+          severity: 'blocking',
+          questionKey: 'I.1',
+          message: 'Chưa tìm thấy phần trả lời; kiểm tra các trang còn thiếu.',
+          resolutionState: 'open',
+        },
+      ],
+    ) {
+      const f = await fixture();
+      const answerRevisionId = randomUUID();
+      const result = {
+        questionKey: 'I.1',
+        earnedUnits: null,
+        maxUnits: 1000,
+        source: 'ai',
+        answerRevisionId,
+        sourceRegionIds: [],
+      };
+      const inputManifest = {
+        inputRevision: 1,
+        examVersionId: f.version.id,
+        answerRevisionIds: { 'I.1': answerRevisionId },
+      };
+      const review = await runner.manager.save(
+        E.AssessmentReviewRevision,
+        runner.manager.create(E.AssessmentReviewRevision, {
+          schoolId: f.schoolId,
+          assessmentId: f.assessment.id,
+          submissionId: f.submission.id,
+          revisionNumber: 1,
+          examVersionId: f.version.id,
+          inputManifest,
+          effectiveResults: [result],
+          flags,
+          earnedUnits: null,
+          ungradedMaxUnits: 1000,
+          contentHash: hash({ inputManifest, result, flags }),
+          createdBy: 7,
+        }),
+      );
+      f.submission.currentReviewRevisionId = review.id;
+      f.submission.currentAnswerRevisionIds = inputManifest.answerRevisionIds;
+      await runner.manager.save(E.AssessmentSubmission, f.submission);
+      return { ...f, review };
+    }
+    it('lets the teacher confirm an answer_not_found score without a source region (BUG-QT-09)', async () => {
+      const f = await missingAnswerFixture();
+      const reason =
+        'Giáo viên đã kiểm tra bài gốc: học sinh chọn đúng câu I.1.';
+      const revision = await f.service.review(
+        7,
+        f.assessment.id,
+        f.submission.id,
+        {
+          expectedReviewRevisionId: f.review.id,
+          overrides: [{ questionKey: 'I.1', earnedUnits: 1000, reason }],
+          flagResolutions: [
+            {
+              code: 'answer_not_found',
+              questionKey: 'I.1',
+              action: 'confirm_score',
+              reason,
+            },
+          ],
+        },
+      );
+      expect(revision).toMatchObject({
+        earnedUnits: 1000,
+        ungradedMaxUnits: 0,
+      });
+      expect(revision.effectiveResults[0]).toMatchObject({
+        questionKey: 'I.1',
+        earnedUnits: 1000,
+        source: 'teacher',
+        reason,
+      });
+      expect(revision.flags[0]).toMatchObject({
+        code: 'answer_not_found',
+        resolutionState: 'resolved',
+      });
+      expect(revision.flags[0].resolutionEventId).toBeTruthy();
+      const audit = await runner.manager.find(E.AssessmentReviewEvent, {
+        where: {
+          submissionId: f.submission.id,
+          eventType: 'score_overridden',
+        },
+      });
+      expect(audit).toHaveLength(1);
+      expect(audit[0].reason).toBe(reason);
+      await f.service.approveReview(7, f.assessment.id, f.submission.id, {
+        expectedInputRevision: 1,
+        expectedIdentityRevision: 1,
+        expectedReviewRevisionId: revision.id,
+        expectedReviewHash: revision.contentHash,
+        expectedContextRevision: 1,
+      });
+      const finalized = await f.service.finalize(
+        7,
+        f.assessment.id,
+        {
+          items: [
+            {
+              submissionId: f.submission.id,
+              expectedInputRevision: 1,
+              expectedReviewRevisionId: revision.id,
+              expectedReviewHash: revision.contentHash,
+              expectedContextRevision: 1,
+              expectedPublicationRevision: null,
+              identityAcknowledgement: {
+                studentId: 7,
+                expectedIdentityRevision: 1,
+              },
+            },
+          ],
+        },
+        'confirm-answer-not-found',
+      );
+      expect(finalized.items[0]).toMatchObject({
+        outcome: 'finalized',
+        score: 10,
+      });
+    });
+    it('still blocks a score override without evidence when no missing-answer flag explains it', async () => {
+      const f = await missingAnswerFixture([]);
+      await expect(
+        f.service.review(7, f.assessment.id, f.submission.id, {
+          expectedReviewRevisionId: f.review.id,
+          overrides: [
+            { questionKey: 'I.1', earnedUnits: 1000, reason: 'Chấm lại.' },
+          ],
+        }),
+      ).rejects.toMatchObject({
+        response: { error: 'ASSESSMENT_FINALIZATION_BLOCKED' },
+      });
+    });
+    it('requires a teacher override before resolving an answer_not_found flag', async () => {
+      const f = await missingAnswerFixture();
+      await expect(
+        f.service.review(7, f.assessment.id, f.submission.id, {
+          expectedReviewRevisionId: f.review.id,
+          flagResolutions: [
+            {
+              code: 'answer_not_found',
+              questionKey: 'I.1',
+              action: 'confirm_score',
+              reason: 'Đã kiểm tra bài gốc.',
+            },
+          ],
+        }),
+      ).rejects.toMatchObject({
+        response: { error: 'ASSESSMENT_INVALID_INPUT' },
+      });
+    });
     it('purges finalized submission artifacts after the retention window and keeps grades/audit', async () => {
       const f = await reviewFixture();
       const m = runner.manager;

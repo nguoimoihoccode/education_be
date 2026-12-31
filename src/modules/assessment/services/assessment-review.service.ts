@@ -10,6 +10,7 @@ import {
   assertRevision,
   assertReviewPublishable,
   hash,
+  isEvidenceFreeFlag,
   normalizeScore,
   summarizeResults,
 } from '../domain/assessment.policy';
@@ -71,7 +72,14 @@ export class AssessmentReviewService extends AssessmentUseCase {
         );
         if (!q || !result) this.core.notFound();
         normalizeScore(o.earnedUnits, q.maxUnits);
-        if (!result.sourceRegionIds?.length && !result.sourceAssetIds?.length)
+        const evidenced = !!(
+          result.sourceRegionIds?.length || result.sourceAssetIds?.length
+        );
+        const evidenceFree = flags.some(
+          (f: any) =>
+            f.questionKey === o.questionKey && isEvidenceFreeFlag(f.code),
+        );
+        if (!evidenced && !evidenceFree)
           assessmentError(
             'ASSESSMENT_FINALIZATION_BLOCKED',
             'Scoring requires evidence',
@@ -111,10 +119,11 @@ export class AssessmentReviewService extends AssessmentUseCase {
                 'low_confidence',
                 'short_answer_unclear',
                 'unreadable_evidence',
+                'answer_not_found',
               ].includes(f?.code))
           ) ||
           r?.source !== 'teacher' ||
-          !r.sourceRegionIds?.length
+          (!r.sourceRegionIds?.length && !isEvidenceFreeFlag(f?.code))
         )
           assessmentError(
             'ASSESSMENT_INVALID_INPUT',

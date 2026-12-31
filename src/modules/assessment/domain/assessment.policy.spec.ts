@@ -5,6 +5,7 @@ import {
   assertExamDocument,
   assertReviewPublishable,
   assertRevision,
+  isEvidenceFreeFlag,
 } from './assessment.policy';
 describe('assessment invariants', () => {
   it('uses half-up integer scoring without per-criterion rounding', () => {
@@ -99,6 +100,13 @@ describe('assessment invariants', () => {
         1000,
       ),
     ).toThrow();
+  });
+  it('allows evidence-free score confirmation only for missing-answer flags (BUG-QT-09)', () => {
+    expect(isEvidenceFreeFlag('answer_not_found')).toBe(true);
+    expect(isEvidenceFreeFlag('unreadable_evidence')).toBe(true);
+    expect(isEvidenceFreeFlag('insufficient_evidence')).toBe(false);
+    expect(isEvidenceFreeFlag('low_confidence')).toBe(false);
+    expect(isEvidenceFreeFlag(undefined)).toBe(false);
   });
 });
 
