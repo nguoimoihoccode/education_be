@@ -301,6 +301,36 @@ class AssessmentInferenceTest(unittest.TestCase):
             self.assertEqual(response.json()["detail"], detail)
             self.assertNotIn("secret upstream", response.text)
 
+    def test_chat_timeout_is_shorter_than_grading_calls(self):
+        # A hung chat upstream must fail before the backend's 60 s client
+        # timeout and release its inference slot; grading keeps 90 s.
+        seen = []
+        real_timeout = inference.asyncio.timeout
+
+        def record(seconds):
+            seen.append(seconds)
+            return real_timeout(seconds)
+
+        self.assertLess(inference.CHAT_TIMEOUT_SECONDS, 60)
+        with patch.object(inference.asyncio, "timeout", record):
+            self.router.result = {
+                "choices": [{"finish_reason": "stop", "message": {"content": "Được."}}],
+            }
+            response = self.client.post("/v1/chat", headers=HEADERS, json=CHAT_PAYLOAD)
+            self.assertEqual(response.status_code, 200)
+            self.router.result = {
+                "choices": [{"finish_reason": "stop", "message": {"content": '{"ok": true}'}}],
+            }
+            response = self.client.post(
+                "/v1/generate-local", headers=HEADERS, json=LOCAL_PAYLOAD
+            )
+            self.assertEqual(response.status_code, 200)
+        bounds = (
+            inference.CHAT_TIMEOUT_SECONDS,
+            inference.ROUTER_TIMEOUT_SECONDS,
+        )
+        self.assertEqual([s for s in seen if s in bounds], list(bounds))
+
     def test_chat_validates_payload_bounds(self):
         for payload in (
             {**CHAT_PAYLOAD, "question": "extra-field"},

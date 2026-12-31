@@ -26,6 +26,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 REQUEST_LIMIT = 24 * 1024 * 1024
 RESPONSE_LIMIT = 2 * 1024 * 1024
 DEFAULT_CONFIG_PATH = "/app/assessment-config/litellm.yaml"
+# Hard ceiling for one LiteLLM Router call. The grading routes keep the
+# original 90 s bound; the interactive "Hỏi AI" chat uses a shorter one
+# (CHAT_TIMEOUT_SECONDS) so a hung upstream fails before the backend's own
+# 60 s client timeout and releases its inference slot sooner.
+ROUTER_TIMEOUT_SECONDS = 90
 FENCE = re.compile(r"^```(?:json)?\s*|\s*```$")
 Provider = Literal["google", "deepseek"]
 CredentialRef = Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9_]*$")]
@@ -247,6 +252,7 @@ async def _router_completion(
     max_tokens: int,
     messages: list[dict],
     response_format: dict | None,
+    timeout_s: float = ROUTER_TIMEOUT_SECONDS,
 ):
     """One LiteLLM Router call with the shared slot limit and error mapping."""
     module = litellm_module()
@@ -265,7 +271,7 @@ async def _router_completion(
         kwargs["response_format"] = response_format
     async with slots:
         try:
-            async with asyncio.timeout(90):
+            async with asyncio.timeout(timeout_s):
                 response = await router.acompletion(**kwargs)
         except (TimeoutError, module.Timeout):
             raise HTTPException(504, "provider_timeout") from None
@@ -309,6 +315,8 @@ async def gateway_completion(
 
 CHAT_MODEL_ENV = "ASSESSMENT_LITELLM_CHAT_MODEL"
 CHAT_ANSWER_LIMIT = 8000
+# Below the backend's 60 s AI-chat client timeout (AI_CHAT_TIMEOUT_MS).
+CHAT_TIMEOUT_SECONDS = 50
 
 
 def chat_model() -> str:
@@ -333,6 +341,7 @@ async def gateway_chat(
         max_tokens,
         chat_messages(instruction, input_json, []),
         None,
+        timeout_s=CHAT_TIMEOUT_SECONDS,
     )
     choices = data.get("choices") or []
     choice = choices[0] if choices else None
