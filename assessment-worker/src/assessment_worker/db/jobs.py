@@ -30,7 +30,8 @@ HEARTBEAT_SECONDS = 30
 _CANCELLED = frozenset({"job_stale", "job_lease_lost"})
 _PAUSED = re.compile(
     r"budget|credentials|routing|profile_|workspace_|audit_seed|pilot_|"
-    r"exam_code_conflict|exam_questions_not_found"
+    r"exam_code_conflict|exam_questions_not_found|"
+    r"exam_version_confirmation_required|exam_import_pending"
 )
 _RETRYABLE = re.compile(
     r"provider_http_(429|5\d\d)|inference_(unavailable|busy)|"

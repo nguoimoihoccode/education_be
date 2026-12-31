@@ -20,6 +20,8 @@ from assessment_worker.db.jobs import JobError, error_code, retry_decision
         ("audit_seed_required", 1, "paused", 0),
         ("exam_code_conflict", 1, "paused", 0),
         ("exam_questions_not_found", 1, "paused", 0),
+        ("exam_version_confirmation_required", 1, "paused", 0),
+        ("exam_import_pending", 1, "paused", 0),
         ("provider_http_429", 1, "retry_wait", 2000),
         ("provider_http_503", 2, "retry_wait", 10000),
         ("inference_unavailable", 1, "retry_wait", 2000),
