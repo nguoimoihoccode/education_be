@@ -5,6 +5,8 @@ import {
   assertExamDocument,
   assertReviewPublishable,
   assertRevision,
+  CONFIRM_SCORE_FLAG_CODES,
+  isConfirmScoreFlag,
   isEvidenceFreeFlag,
 } from './assessment.policy';
 describe('assessment invariants', () => {
@@ -101,9 +103,29 @@ describe('assessment invariants', () => {
       ),
     ).toThrow();
   });
-  it('allows evidence-free score confirmation only for missing-answer flags (BUG-QT-09)', () => {
+  it('covers the full worker confirm-score flag catalogue in one list (BUG-QT-12)', () => {
+    expect([...CONFIRM_SCORE_FLAG_CODES]).toEqual([
+      'grading_disagreement',
+      'insufficient_evidence',
+      'low_confidence',
+      'short_answer_unclear',
+      'unreadable_evidence',
+      'answer_not_found',
+      'answer_unreadable',
+      'choice_ambiguous',
+    ]);
+    for (const code of CONFIRM_SCORE_FLAG_CODES)
+      expect(isConfirmScoreFlag(code)).toBe(true);
+    // Exam-level and drawing flags keep their own workflows.
+    expect(isConfirmScoreFlag('answer_key_unapproved')).toBe(false);
+    expect(isConfirmScoreFlag('drawing_review_required')).toBe(false);
+    expect(isConfirmScoreFlag(undefined)).toBe(false);
+  });
+  it('allows evidence-free score confirmation only for unread or missing answers (BUG-QT-09/12)', () => {
     expect(isEvidenceFreeFlag('answer_not_found')).toBe(true);
+    expect(isEvidenceFreeFlag('answer_unreadable')).toBe(true);
     expect(isEvidenceFreeFlag('unreadable_evidence')).toBe(true);
+    expect(isEvidenceFreeFlag('choice_ambiguous')).toBe(false);
     expect(isEvidenceFreeFlag('insufficient_evidence')).toBe(false);
     expect(isEvidenceFreeFlag('low_confidence')).toBe(false);
     expect(isEvidenceFreeFlag(undefined)).toBe(false);

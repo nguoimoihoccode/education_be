@@ -450,6 +450,7 @@ suite(
           resolutionState: 'open',
         },
       ],
+      sourceRegionIds: string[] = [],
     ) {
       const f = await fixture();
       const answerRevisionId = randomUUID();
@@ -459,7 +460,7 @@ suite(
         maxUnits: 1000,
         source: 'ai',
         answerRevisionId,
-        sourceRegionIds: [],
+        sourceRegionIds,
       };
       const inputManifest = {
         inputRevision: 1,
@@ -594,6 +595,192 @@ suite(
         }),
       ).rejects.toMatchObject({
         response: { error: 'ASSESSMENT_INVALID_INPUT' },
+      });
+    });
+    async function approveAndFinalize(
+      f: Awaited<ReturnType<typeof missingAnswerFixture>>,
+      revision: E.AssessmentReviewRevision,
+    ) {
+      await f.service.approveReview(7, f.assessment.id, f.submission.id, {
+        expectedInputRevision: 1,
+        expectedIdentityRevision: 1,
+        expectedReviewRevisionId: revision.id,
+        expectedReviewHash: revision.contentHash,
+        expectedContextRevision: 1,
+      });
+      return f.service.finalize(
+        7,
+        f.assessment.id,
+        {
+          items: [
+            {
+              submissionId: f.submission.id,
+              expectedInputRevision: 1,
+              expectedReviewRevisionId: revision.id,
+              expectedReviewHash: revision.contentHash,
+              expectedContextRevision: 1,
+              expectedPublicationRevision: null,
+              identityAcknowledgement: {
+                studentId: 7,
+                expectedIdentityRevision: 1,
+              },
+            },
+          ],
+        },
+        'confirm-flag-finalize',
+      );
+    }
+    it('lets the teacher confirm an answer_unreadable score and finalize (BUG-QT-12)', async () => {
+      const f = await missingAnswerFixture(
+        [
+          {
+            code: 'answer_unreadable',
+            severity: 'blocking',
+            questionKey: 'I.1',
+            message: 'Chưa đọc rõ phần trả lời; cần đối chiếu ảnh.',
+            resolutionState: 'open',
+          },
+        ],
+        ['region-1'],
+      );
+      const reason = 'Giáo viên đối chiếu ảnh: học sinh chọn đúng câu I.1.';
+      const revision = await f.service.review(
+        7,
+        f.assessment.id,
+        f.submission.id,
+        {
+          expectedReviewRevisionId: f.review.id,
+          overrides: [{ questionKey: 'I.1', earnedUnits: 1000, reason }],
+          flagResolutions: [
+            {
+              code: 'answer_unreadable',
+              questionKey: 'I.1',
+              action: 'confirm_score',
+              reason,
+            },
+          ],
+        },
+      );
+      expect(revision).toMatchObject({
+        earnedUnits: 1000,
+        ungradedMaxUnits: 0,
+      });
+      expect(revision.flags[0]).toMatchObject({
+        code: 'answer_unreadable',
+        resolutionState: 'resolved',
+      });
+      const finalized = await approveAndFinalize(f, revision);
+      expect(finalized.items[0]).toMatchObject({
+        outcome: 'finalized',
+        score: 10,
+      });
+    });
+    it('accepts an evidence-free confirm_score for an answer_unreadable flag (BUG-QT-12)', async () => {
+      const f = await missingAnswerFixture(
+        [
+          {
+            code: 'answer_unreadable',
+            severity: 'blocking',
+            questionKey: 'I.1',
+            message: 'Chưa đọc rõ phần trả lời; cần đối chiếu ảnh.',
+            resolutionState: 'open',
+          },
+        ],
+        [],
+      );
+      const reason = 'Giáo viên đối chiếu ảnh và cho điểm.';
+      const revision = await f.service.review(
+        7,
+        f.assessment.id,
+        f.submission.id,
+        {
+          expectedReviewRevisionId: f.review.id,
+          overrides: [{ questionKey: 'I.1', earnedUnits: 500, reason }],
+          flagResolutions: [
+            {
+              code: 'answer_unreadable',
+              questionKey: 'I.1',
+              action: 'confirm_score',
+              reason,
+            },
+          ],
+        },
+      );
+      expect(revision).toMatchObject({
+        earnedUnits: 500,
+        ungradedMaxUnits: 0,
+      });
+      expect(revision.flags[0]).toMatchObject({
+        resolutionState: 'resolved',
+      });
+    });
+    it('lets the teacher confirm a choice_ambiguous score with its evidence region (BUG-QT-12)', async () => {
+      const f = await missingAnswerFixture(
+        [
+          {
+            code: 'choice_ambiguous',
+            severity: 'blocking',
+            questionKey: 'I.1',
+            message: 'Chưa xác định được lựa chọn cuối cùng.',
+            resolutionState: 'open',
+          },
+        ],
+        ['region-1'],
+      );
+      const reason = 'Giáo viên đối chiếu ảnh: học sinh chỉ chọn một đáp án.';
+      const revision = await f.service.review(
+        7,
+        f.assessment.id,
+        f.submission.id,
+        {
+          expectedReviewRevisionId: f.review.id,
+          overrides: [{ questionKey: 'I.1', earnedUnits: 1000, reason }],
+          flagResolutions: [
+            {
+              code: 'choice_ambiguous',
+              questionKey: 'I.1',
+              action: 'confirm_score',
+              reason,
+            },
+          ],
+        },
+      );
+      expect(revision).toMatchObject({
+        earnedUnits: 1000,
+        ungradedMaxUnits: 0,
+      });
+      expect(revision.flags[0]).toMatchObject({
+        code: 'choice_ambiguous',
+        resolutionState: 'resolved',
+      });
+      const finalized = await approveAndFinalize(f, revision);
+      expect(finalized.items[0]).toMatchObject({
+        outcome: 'finalized',
+        score: 10,
+      });
+    });
+    it('still requires evidence for a choice_ambiguous override without a region', async () => {
+      const f = await missingAnswerFixture(
+        [
+          {
+            code: 'choice_ambiguous',
+            severity: 'blocking',
+            questionKey: 'I.1',
+            message: 'Chưa xác định được lựa chọn cuối cùng.',
+            resolutionState: 'open',
+          },
+        ],
+        [],
+      );
+      await expect(
+        f.service.review(7, f.assessment.id, f.submission.id, {
+          expectedReviewRevisionId: f.review.id,
+          overrides: [
+            { questionKey: 'I.1', earnedUnits: 1000, reason: 'Chấm lại.' },
+          ],
+        }),
+      ).rejects.toMatchObject({
+        response: { error: 'ASSESSMENT_FINALIZATION_BLOCKED' },
       });
     });
     it('purges finalized submission artifacts after the retention window and keeps grades/audit', async () => {

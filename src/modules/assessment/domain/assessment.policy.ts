@@ -196,15 +196,38 @@ export function assertReviewPublishable(
   normalizeScore(review.earnedUnits, max);
 }
 /**
- * Blocking flags a teacher may resolve with a reasoned score even when the
- * result has no source region: the reader found no answer (or no readable
- * answer) on the paper, so the teacher's confirmed score is the evidence
- * (BUG-QT-09). Other flags still require an evidenced result.
+ * Per-question blocking flags a teacher may resolve with a confirmed score
+ * (`confirm_score`). One source of truth mirrored from the worker flag
+ * catalogue (`assessment-worker/.../stages/queries.py` MESSAGES) minus the
+ * exam-level `answer_key_unapproved` (resolved by approving the exam version)
+ * and `drawing_review_required` (its own `confirm_drawing` workflow)
+ * (BUG-QT-09, BUG-QT-12).
+ */
+export const CONFIRM_SCORE_FLAG_CODES: readonly string[] = [
+  'grading_disagreement',
+  'insufficient_evidence',
+  'low_confidence',
+  'short_answer_unclear',
+  'unreadable_evidence',
+  'answer_not_found',
+  'answer_unreadable',
+  'choice_ambiguous',
+];
+/**
+ * Confirm-score flags a teacher may resolve even when the result has no
+ * source region: the reader found no answer or could not read it, so the
+ * teacher's reasoned score is the evidence (BUG-QT-09, BUG-QT-12). Every other
+ * flag — including `choice_ambiguous`, whose options were read from a region —
+ * still requires an evidenced result.
  */
 const EVIDENCE_FREE_FLAG_CODES = new Set([
   'answer_not_found',
+  'answer_unreadable',
   'unreadable_evidence',
 ]);
+export function isConfirmScoreFlag(code: unknown): boolean {
+  return typeof code === 'string' && CONFIRM_SCORE_FLAG_CODES.includes(code);
+}
 export function isEvidenceFreeFlag(code: unknown): boolean {
   return typeof code === 'string' && EVIDENCE_FREE_FLAG_CODES.has(code);
 }

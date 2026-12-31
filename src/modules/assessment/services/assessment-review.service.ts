@@ -10,6 +10,7 @@ import {
   assertRevision,
   assertReviewPublishable,
   hash,
+  isConfirmScoreFlag,
   isEvidenceFreeFlag,
   normalizeScore,
   summarizeResults,
@@ -113,14 +114,7 @@ export class AssessmentReviewService extends AssessmentUseCase {
             (resolution.action === 'confirm_drawing' &&
               f?.code === 'drawing_review_required') ||
             (resolution.action === 'confirm_score' &&
-              [
-                'grading_disagreement',
-                'insufficient_evidence',
-                'low_confidence',
-                'short_answer_unclear',
-                'unreadable_evidence',
-                'answer_not_found',
-              ].includes(f?.code))
+              isConfirmScoreFlag(f?.code))
           ) ||
           r?.source !== 'teacher' ||
           (!r.sourceRegionIds?.length && !isEvidenceFreeFlag(f?.code))
