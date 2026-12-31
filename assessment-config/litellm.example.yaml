@@ -19,6 +19,13 @@ model_list:
       model: os.environ/ASSESSMENT_LITELLM_UPSTREAM_MODEL
       api_base: os.environ/ASSESSMENT_LITELLM_UPSTREAM_URL
       api_key: os.environ/ASSESSMENT_LITELLM_UPSTREAM_KEY
+      # deepseek-v4.1-flash reasons by default and can spend the whole
+      # max_tokens budget on thinking, returning empty content (finish_reason
+      # length) for page reading/JSON grading. Disable it for DeepSeek-backed
+      # aliases; remove this block when the upstream model has no thinking.
+      extra_body:
+        thinking:
+          type: disabled
       extra_headers:
         # opencode-api sits behind Cloudflare, which rejects Python default
         # user agents with error 1010.
@@ -28,6 +35,9 @@ model_list:
       model: os.environ/ASSESSMENT_LITELLM_UPSTREAM_MODEL
       api_base: os.environ/ASSESSMENT_LITELLM_UPSTREAM_URL
       api_key: os.environ/ASSESSMENT_LITELLM_UPSTREAM_KEY
+      extra_body:
+        thinking:
+          type: disabled
       extra_headers:
         User-Agent: Mozilla/5.0
   - model_name: assessment-chat
@@ -35,6 +45,9 @@ model_list:
       model: os.environ/ASSESSMENT_LITELLM_UPSTREAM_MODEL
       api_base: os.environ/ASSESSMENT_LITELLM_UPSTREAM_URL
       api_key: os.environ/ASSESSMENT_LITELLM_UPSTREAM_KEY
+      extra_body:
+        thinking:
+          type: disabled
       extra_headers:
         User-Agent: Mozilla/5.0
   # Optional Google Gemini upstreams (uncomment after adding GEMINI_API_KEY to

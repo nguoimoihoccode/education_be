@@ -397,3 +397,35 @@ class LitellmConfigTest(unittest.TestCase):
         self.write(CONFIG)
         self.assertEqual(self.client.get("/v1/local-readiness", headers=HEADERS).status_code, 204)
         self.assertFalse(inference.litellm_module().turn_off_message_logging)
+
+
+EXAMPLE_CONFIG = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "assessment-config",
+    "litellm.example.yaml",
+)
+
+
+@unittest.skipUnless(os.path.exists(EXAMPLE_CONFIG), "example config not in build context")
+class ExampleConfigTest(unittest.TestCase):
+    """The example config must disable reasoning for DeepSeek-backed aliases.
+
+    deepseek-v4.1-flash spends the whole max_tokens budget on thinking blocks
+    by default (finish_reason=length, empty content), which breaks page reading
+    and JSON grading. LiteLLM honours litellm_params.extra_body for the
+    Anthropic-compatible upstream (verified against opencode-api), so the
+    config is the single place that carries ``thinking: disabled``.
+    """
+
+    def test_example_config_disables_deepseek_thinking(self):
+        import yaml
+
+        config = yaml.safe_load(open(EXAMPLE_CONFIG, encoding="utf-8"))
+        models = {entry["model_name"]: entry for entry in config["model_list"]}
+        for alias in ("assessment-vision", "assessment-text", "assessment-chat"):
+            self.assertIn(alias, models)
+            self.assertEqual(
+                models[alias]["litellm_params"].get("extra_body"),
+                {"thinking": {"type": "disabled"}},
+                alias,
+            )
