@@ -233,7 +233,9 @@ async def extract_or_grade(
             layout = await models.json(
                 job, "privacy_layout", LAYOUT_INSTRUCTION, {}, [image]
             )
-            private = await private_page(
+            # private_page() is synchronous (PIL masking); awaiting its dict
+            # result was BUG-EXTRACT-01 ("object dict can't be used in 'await'").
+            private = private_page(
                 image,
                 layout,
                 manual["quality"].get("primaryPolygon") if manual else None,
