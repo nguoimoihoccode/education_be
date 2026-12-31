@@ -226,4 +226,21 @@ describe('UsersService', () => {
       NotFoundException,
     );
   });
+
+  it('includes roles (defaulting to USER) in the auth response (BUG-QT-02)', () => {
+    const withRoles = service.toAuthUserResponse(
+      createUser({
+        roles: [UserRole.PRINCIPAL, UserRole.TEACHER, UserRole.ADMIN],
+      }),
+    );
+    expect(withRoles.roles).toEqual([
+      UserRole.PRINCIPAL,
+      UserRole.TEACHER,
+      UserRole.ADMIN,
+    ]);
+    const withoutRoles = service.toAuthUserResponse(
+      createUser({ roles: undefined }),
+    );
+    expect(withoutRoles.roles).toEqual([UserRole.USER]);
+  });
 });

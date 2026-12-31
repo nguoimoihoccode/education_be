@@ -210,6 +210,7 @@ export class UsersService {
     displayName: string;
     avatar: string | null;
     phone: string | null;
+    roles: UserRole[];
     createdAt: string;
     updatedAt: string;
   } {
@@ -219,6 +220,9 @@ export class UsersService {
       displayName: user.name || user.email.split('@')[0],
       avatar: user.avatar || null,
       phone: user.phone || null,
+      // ProtectedRoute gates school pages on user.roles; the JWT carries the
+      // same list, so the auth response must expose it too (BUG-QT-02).
+      roles: user.roles ?? [UserRole.USER],
       createdAt: user.createdAt.toISOString(),
       updatedAt: user.updatedAt.toISOString(),
     };
