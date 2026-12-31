@@ -75,6 +75,17 @@ class AssessmentComposePrivacyTest(unittest.TestCase):
         self.assertTrue(all(networks[name]["internal"] for name in worker["networks"]))
         self.assertIn("assessment-data-net", services["db"]["networks"])
         self.assertIn("assessment-data-net", services["assessment-redis"]["networks"])
+        # The backend reaches the inference sidecar for the "Hỏi AI" chat over the
+        # internal inference net only; it never joins an egress network.
+        backend = services["backend"]
+        self.assertEqual(set(backend["networks"]), {
+            "stockvn-network", "assessment-inference-net",
+        })
+        self.assertTrue(networks["assessment-inference-net"]["internal"])
+        self.assertEqual(
+            backend["environment"]["ASSESSMENT_INFERENCE_URL"],
+            "http://assessment-inference:8000",
+        )
         self.assertNotIn("ports", inference)
         self.assertNotIn("ports", gateway)
         # LiteLLM runs in-process (the ~773 MB proxy does not fit the VPS):

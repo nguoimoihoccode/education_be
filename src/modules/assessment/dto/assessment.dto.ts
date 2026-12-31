@@ -7,12 +7,14 @@ import {
   IsDateString,
   IsIn,
   IsInt,
+  IsNotEmpty,
   IsObject,
   IsOptional,
   IsString,
   IsUUID,
   Length,
   Max,
+  MaxLength,
   Matches,
   Min,
   ValidateNested,
@@ -184,6 +186,10 @@ export class ExternalTextReleaseDto {
 
 export class ExternalTextRevokeDto {
   @IsInt() @Min(1) expectedInputRevision: number;
+}
+/** Teacher "Hỏi AI" grading chat question (contract D2, max 500 chars). */
+export class AiChatDto {
+  @IsString() @IsNotEmpty() @MaxLength(500) question: string;
 }
 export class PilotScopeDto {
   @IsUUID() classId: string;

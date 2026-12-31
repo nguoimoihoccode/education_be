@@ -71,8 +71,15 @@ services:
         condition: service_healthy
     env_file:
       - .env.prod
+      # Shared internal token for the assessment-inference sidecar ("Hỏi AI"
+      # chat). Only ASSESSMENT_INFERENCE_TOKEN + LiteLLM alias/path live here —
+      # upstream provider keys stay in .env.assessment-litellm and are never
+      # loaded into the backend.
+      - path: ${ASSESSMENT_INFERENCE_ENV_FILE:-./.env.assessment-inference}
+        required: false
     environment:
       NODE_ENV: ${NODE_ENV:-production}
+      ASSESSMENT_INFERENCE_URL: http://assessment-inference:8000
       TRUST_PROXY_HOPS: "1"
       DB_HOST: db
       DB_PORT: "5432"
@@ -111,6 +118,9 @@ services:
       start_period: 40s
     networks:
       - stockvn-network
+      # Internal only: the backend calls the assessment-inference sidecar for
+      # the grading "Hỏi AI" chat (no egress to the internet).
+      - assessment-inference-net
     logging:
       driver: json-file
       options:

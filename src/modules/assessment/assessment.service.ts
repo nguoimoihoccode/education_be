@@ -13,6 +13,7 @@ import { AssessmentAnswerService } from './services/assessment-answer.service';
 import { AssessmentReviewService } from './services/assessment-review.service';
 import { AssessmentFinalizationService } from './services/assessment-finalization.service';
 import { AssessmentCostService } from './services/assessment-cost.service';
+import { AssessmentAiChatService } from './services/assessment-ai-chat.service';
 
 /**
  * Facade for the scanned-paper assessment use cases.
@@ -32,6 +33,7 @@ export class AssessmentService extends AssessmentCore {
   private readonly reviewService: AssessmentReviewService;
   private readonly finalizationService: AssessmentFinalizationService;
   private readonly costService: AssessmentCostService;
+  private readonly aiChatService: AssessmentAiChatService;
 
   constructor(
     db: DataSource,
@@ -49,6 +51,7 @@ export class AssessmentService extends AssessmentCore {
     this.reviewService = new AssessmentReviewService(this);
     this.finalizationService = new AssessmentFinalizationService(this);
     this.costService = new AssessmentCostService(this);
+    this.aiChatService = new AssessmentAiChatService(this);
   }
 
   async context(actor: number) {
@@ -110,6 +113,9 @@ export class AssessmentService extends AssessmentCore {
   }
   async process(actor: number, id: string, d: D.ProcessDto, key?: string) {
     return this.submissionService.process(actor, id, d, key);
+  }
+  async aiChat(actor: number, id: string, sId: string, question: string) {
+    return this.aiChatService.chat(actor, id, sId, question);
   }
   async aiAgreement(actor: number, id: string) {
     return this.reviewService.aiAgreement(actor, id);

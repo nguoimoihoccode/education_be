@@ -5,6 +5,7 @@ import { AssessmentController } from './assessment.controller';
 import { AssessmentSubmissionController } from './assessment-submission.controller';
 import { AssessmentExamController } from './assessment-exam.controller';
 import { AssessmentReviewController } from './assessment-review.controller';
+import { AssessmentAiChatController } from './assessment-ai-chat.controller';
 import { AssessmentService } from './assessment.service';
 import { AssessmentRetentionService } from './services/assessment-retention.service';
 import { AssessmentRuntimeModule } from './runtime/assessment-runtime.module';
@@ -28,6 +29,7 @@ import { RolesGuard } from '../../common/guards/roles.guard';
     AssessmentSubmissionController,
     AssessmentExamController,
     AssessmentReviewController,
+    AssessmentAiChatController,
   ],
   providers: [AssessmentService, AssessmentRetentionService, RolesGuard],
   exports: [AssessmentService],

@@ -35,7 +35,13 @@ DEFAULT_RESULT = {
     "choices": [{"finish_reason": "stop", "message": {"content": '{"ok": true}'}}],
     "usage": {"prompt_tokens": 3, "completion_tokens": 2},
 }
-MODELS = {"assessment-vision", "gemini-2.5-flash", "assessment-text"}
+MODELS = {"assessment-vision", "gemini-2.5-flash", "assessment-text", "assessment-chat"}
+CHAT_PAYLOAD = {
+    "instruction": "Bạn là trợ lý chấm bài.",
+    "inputJson": '{"question":"Vì sao câu 1 được 0,25 điểm?"}',
+    "maxOutputTokens": 512,
+}
+CHAT_ANSWER = "Câu 1 được 0,25 điểm vì học sinh chọn đúng đáp án A."
 
 
 class FakeResponse:
@@ -225,6 +231,87 @@ class AssessmentInferenceTest(unittest.TestCase):
             "/v1/generate", headers=HEADERS, content=b"x" * (24 * 1024 * 1024 + 1)
         )
         self.assertEqual(response.status_code, 413)
+        self.assertEqual(self.router.calls, [])
+
+    def test_chat_requires_token_and_returns_plain_answer(self):
+        self.assertEqual(self.client.post("/v1/chat", json=CHAT_PAYLOAD).status_code, 401)
+        self.assertEqual(self.router.calls, [])
+        self.router.result = {
+            "choices": [{"finish_reason": "stop", "message": {"content": CHAT_ANSWER}}],
+        }
+        response = self.client.post("/v1/chat", headers=HEADERS, json=CHAT_PAYLOAD)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"answer": CHAT_ANSWER})
+        call = self.router.calls[0]
+        self.assertEqual(call["model"], "assessment-chat")
+        self.assertNotIn("response_format", call)
+        self.assertEqual(call["max_tokens"], 512)
+        self.assertEqual(
+            call["messages"],
+            [
+                {"role": "system", "content": CHAT_PAYLOAD["instruction"]},
+                {"role": "user", "content": CHAT_PAYLOAD["inputJson"]},
+            ],
+        )
+
+    def test_chat_model_alias_comes_from_env_and_must_exist(self):
+        self.router.result = {
+            "choices": [{"finish_reason": "stop", "message": {"content": "Được."}}],
+        }
+        with patch.dict(os.environ, {"ASSESSMENT_LITELLM_CHAT_MODEL": "assessment-text"}):
+            response = self.client.post("/v1/chat", headers=HEADERS, json=CHAT_PAYLOAD)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.router.calls[-1]["model"], "assessment-text")
+        with patch.dict(os.environ, {"ASSESSMENT_LITELLM_CHAT_MODEL": "missing-alias"}):
+            response = self.client.post("/v1/chat", headers=HEADERS, json=CHAT_PAYLOAD)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["detail"], "model_provider_configuration_required")
+        with patch.dict(os.environ, {"ASSESSMENT_LITELLM_CHAT_MODEL": "bad model!"}):
+            response = self.client.post("/v1/chat", headers=HEADERS, json=CHAT_PAYLOAD)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(len(self.router.calls), 1)
+
+    def test_chat_strips_code_fence_and_rejects_bad_outputs(self):
+        self.router.result = {
+            "choices": [{"finish_reason": "stop", "message": {"content": "```\nĐã trả lời.\n```"}}],
+        }
+        response = self.client.post("/v1/chat", headers=HEADERS, json=CHAT_PAYLOAD)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"answer": "Đã trả lời."})
+        for result, detail in (
+            ({"choices": [{"finish_reason": "length", "message": {"content": "x"}}]}, "provider_output_incomplete"),
+            ({"choices": [{"finish_reason": "stop", "message": {"content": "  "}}]}, "provider_output_invalid"),
+            ({"choices": [{"finish_reason": "stop", "message": {"refusal": "no"}}]}, "provider_output_incomplete"),
+            ({"choices": [{"finish_reason": "stop", "message": {"content": "x" * 8001}}]}, "provider_output_invalid"),
+        ):
+            self.router.result = result
+            response = self.client.post("/v1/chat", headers=HEADERS, json=CHAT_PAYLOAD)
+            self.assertEqual(response.status_code, 502)
+            self.assertEqual(response.json()["detail"], detail)
+
+    def test_chat_maps_upstream_errors_without_leaking_details(self):
+        for result, status, detail in (
+            (FakeError(429), 429, "provider_http_429"),
+            (TimeoutError(), 504, "provider_timeout"),
+            (RuntimeError("secret upstream body"), 502, "provider_unavailable"),
+        ):
+            self.router.result = result
+            response = self.client.post("/v1/chat", headers=HEADERS, json=CHAT_PAYLOAD)
+            self.assertEqual(response.status_code, status)
+            self.assertEqual(response.json()["detail"], detail)
+            self.assertNotIn("secret upstream", response.text)
+
+    def test_chat_validates_payload_bounds(self):
+        for payload in (
+            {**CHAT_PAYLOAD, "question": "extra-field"},
+            {**CHAT_PAYLOAD, "instruction": ""},
+            {**CHAT_PAYLOAD, "instruction": "x" * 16385},
+            {**CHAT_PAYLOAD, "inputJson": "x" * 65537},
+            {**CHAT_PAYLOAD, "maxOutputTokens": 2049},
+            {**CHAT_PAYLOAD, "maxOutputTokens": 63},
+        ):
+            response = self.client.post("/v1/chat", headers=HEADERS, json=payload)
+            self.assertEqual(response.status_code, 422)
         self.assertEqual(self.router.calls, [])
 
 

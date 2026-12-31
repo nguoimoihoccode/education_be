@@ -76,6 +76,14 @@ class LocalGenerate(InternalPayload):
     images: Annotated[list[Image], Field(max_length=2)]
 
 
+class ChatRequest(InternalPayload):
+    """Text-only grading-assistant turn (no images, plain-text answer)."""
+
+    maxOutputTokens: Annotated[int, Field(ge=64, le=2048)]
+    instruction: Annotated[str, Field(min_length=1, max_length=16384)]
+    inputJson: Annotated[str, Field(min_length=1, max_length=65536)]
+
+
 class Readiness(InternalPayload):
     # Kept for wire compatibility with older readiness probes; provider
     # credentials live in the LiteLLM config env now, not in this service.
@@ -233,14 +241,14 @@ async def read_payload(request: Request, model: type[BaseModel], limit: int):
         raise HTTPException(422, "inference_request_invalid") from None
 
 
-async def gateway_completion(
+async def _router_completion(
     request: Request,
     model: str,
     max_tokens: int,
-    instruction: str,
-    input_json: str,
-    images: list[Image],
+    messages: list[dict],
+    response_format: dict | None,
 ):
+    """One LiteLLM Router call with the shared slot limit and error mapping."""
     module = litellm_module()
     router, names = litellm_router()
     if model not in names:
@@ -248,15 +256,17 @@ async def gateway_completion(
     slots = request.app.state.slots
     if slots.locked():
         raise HTTPException(503, "inference_busy")
+    kwargs: dict = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+    }
+    if response_format is not None:
+        kwargs["response_format"] = response_format
     async with slots:
         try:
             async with asyncio.timeout(90):
-                response = await router.acompletion(
-                    model=model,
-                    messages=chat_messages(instruction, input_json, images),
-                    max_tokens=max_tokens,
-                    response_format={"type": "json_object"},
-                )
+                response = await router.acompletion(**kwargs)
         except (TimeoutError, module.Timeout):
             raise HTTPException(504, "provider_timeout") from None
         except Exception as error:  # noqa: BLE001 - sanitize every upstream failure
@@ -265,9 +275,26 @@ async def gateway_completion(
                 raise HTTPException(status, f"provider_http_{status}") from None
             raise HTTPException(502, "provider_unavailable") from None
     try:
-        data = json.loads(response.model_dump_json())
+        return json.loads(response.model_dump_json())
     except (AttributeError, TypeError, ValueError):
         raise HTTPException(502, "provider_output_invalid") from None
+
+
+async def gateway_completion(
+    request: Request,
+    model: str,
+    max_tokens: int,
+    instruction: str,
+    input_json: str,
+    images: list[Image],
+):
+    data = await _router_completion(
+        request,
+        model,
+        max_tokens,
+        chat_messages(instruction, input_json, images),
+        {"type": "json_object"},
+    )
     # Some upstreams ignore response_format and wrap JSON in a code fence.
     for choice in data.get("choices") or []:
         message = choice.get("message") if isinstance(choice, dict) else None
@@ -278,6 +305,56 @@ async def gateway_completion(
     if len(payload.encode()) > RESPONSE_LIMIT:
         raise HTTPException(502, "provider_response_limit")
     return Response(payload, media_type="application/json")
+
+
+CHAT_MODEL_ENV = "ASSESSMENT_LITELLM_CHAT_MODEL"
+CHAT_ANSWER_LIMIT = 8000
+
+
+def chat_model() -> str:
+    """Model alias for the text-only grading assistant (default assessment-chat)."""
+    model = (os.environ.get(CHAT_MODEL_ENV) or "assessment-chat").strip()
+    if not MODEL_ALIAS.fullmatch(model):
+        raise HTTPException(503, "model_provider_configuration_required")
+    return model
+
+
+async def gateway_chat(
+    request: Request,
+    model: str,
+    max_tokens: int,
+    instruction: str,
+    input_json: str,
+):
+    """Plain-text assistant turn: no images, no JSON mode, bounded answer."""
+    data = await _router_completion(
+        request,
+        model,
+        max_tokens,
+        chat_messages(instruction, input_json, []),
+        None,
+    )
+    choices = data.get("choices") or []
+    choice = choices[0] if choices else None
+    message = (choice or {}).get("message") or {}
+    if (
+        not choice
+        or choice.get("finish_reason") != "stop"
+        or message.get("refusal")
+    ):
+        raise HTTPException(502, "provider_output_incomplete")
+    text = message.get("content")
+    if not isinstance(text, str):
+        raise HTTPException(502, "provider_output_invalid")
+    text = text.strip()
+    if text.startswith("```"):
+        text = FENCE.sub("", text).strip()
+    if not text or len(text) > CHAT_ANSWER_LIMIT:
+        raise HTTPException(502, "provider_output_invalid")
+    return Response(
+        json.dumps({"answer": text}, ensure_ascii=False),
+        media_type="application/json",
+    )
 
 
 def create_app() -> FastAPI:
@@ -362,6 +439,18 @@ def create_app() -> FastAPI:
             payload.instruction,
             payload.inputJson,
             payload.images,
+        )
+
+    @app.post("/v1/chat")
+    async def chat(request: Request):
+        authorize(request)
+        payload = await read_payload(request, ChatRequest, 96 * 1024)
+        return await gateway_chat(
+            request,
+            chat_model(),
+            payload.maxOutputTokens,
+            payload.instruction,
+            payload.inputJson,
         )
 
     return app

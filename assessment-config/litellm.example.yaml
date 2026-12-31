@@ -7,6 +7,7 @@
 # Model aliases are the contract the sidecar uses:
 #   assessment-vision  - /v1/generate-local (page reads, layout, grading)
 #   assessment-text    - external text-only grading gateway
+#   assessment-chat    - /v1/chat (in-grading "Hỏi AI" assistant, text only)
 # Routing-mode profile model ids (routing.json) are forwarded verbatim by
 # /v1/generate, so add a model_name entry for each profile model you enable.
 
@@ -23,6 +24,13 @@ model_list:
         # user agents with error 1010.
         User-Agent: Mozilla/5.0
   - model_name: assessment-text
+    litellm_params:
+      model: os.environ/ASSESSMENT_LITELLM_UPSTREAM_MODEL
+      api_base: os.environ/ASSESSMENT_LITELLM_UPSTREAM_URL
+      api_key: os.environ/ASSESSMENT_LITELLM_UPSTREAM_KEY
+      extra_headers:
+        User-Agent: Mozilla/5.0
+  - model_name: assessment-chat
     litellm_params:
       model: os.environ/ASSESSMENT_LITELLM_UPSTREAM_MODEL
       api_base: os.environ/ASSESSMENT_LITELLM_UPSTREAM_URL
