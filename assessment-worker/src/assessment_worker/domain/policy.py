@@ -180,8 +180,12 @@ def score_objective(
         )
         policy = question.get("scoringPolicy") or {}
         if policy.get("kind") == "count_map":
-            # JSON object keys are strings; JavaScript coerces the index too.
-            return policy["unitsByCorrectCount"][str(correct)]
+            # unitsByCorrectCount is a JSON array indexed by the integer count
+            # (TS parity: unitsByCorrectCount[correct]), BUG-QT-08.
+            units = policy.get("unitsByCorrectCount")
+            if not isinstance(units, list) or not 0 <= correct < len(units):
+                raise JobError("assessment_invalid_input")
+            return units[correct]
         per = policy.get("unitsPerCorrect")
         if not _safe_integer(per):
             raise JobError("assessment_invalid_input")

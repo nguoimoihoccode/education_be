@@ -123,6 +123,46 @@ it('does not turn an unrecognized choice into a wrong answer worth zero', () => 
     ),
   ).toBeNull();
 });
+
+describe('true/false count_map scoring (BUG-QT-08 parity)', () => {
+  const question = (statements: number) => ({
+    kind: 'true_false_group',
+    maxUnits: statements === 2 ? 1000 : 375,
+    statements: ['a', 'b', 'c']
+      .slice(0, statements)
+      .map((id) => ({ id, text: id })),
+    answerKey:
+      statements === 2 ? { a: true, b: false } : { a: true, b: false, c: true },
+    scoringPolicy: {
+      kind: 'count_map',
+      unitsByCorrectCount:
+        statements === 2 ? [0, 250, 1000] : [0, 125, 250, 375],
+    },
+  });
+  const answer = (statements: Record<string, boolean>) => ({
+    observationState: 'readable',
+    content: { statements },
+  });
+  it('indexes unitsByCorrectCount by the integer count (0/1/2/3 correct)', () => {
+    expect(scoreObjective(question(2), answer({ a: false, b: true }))).toBe(0);
+    expect(scoreObjective(question(2), answer({ a: true, b: true }))).toBe(250);
+    expect(scoreObjective(question(2), answer({ a: true, b: false }))).toBe(
+      1000,
+    );
+    expect(
+      scoreObjective(question(3), answer({ a: false, b: true, c: false })),
+    ).toBe(0);
+    expect(
+      scoreObjective(question(3), answer({ a: true, b: true, c: false })),
+    ).toBe(125);
+    expect(
+      scoreObjective(question(3), answer({ a: true, b: false, c: false })),
+    ).toBe(250);
+    expect(
+      scoreObjective(question(3), answer({ a: true, b: false, c: true })),
+    ).toBe(375);
+  });
+});
 describe('short answer questions', () => {
   const doc = (question: Record<string, unknown>) => ({
     schemaVersion: 1,

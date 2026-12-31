@@ -102,13 +102,60 @@ def test_true_false_group_reads_the_count_map_policy():
         **TRUE_FALSE,
         "scoringPolicy": {
             "kind": "count_map",
-            "unitsByCorrectCount": {"0": 0, "1": 125, "2": 250},
+            "unitsByCorrectCount": [0, 125, 250],
         },
     }
     assert (
         score_objective(counted, _answer(statements={"a": True, "b": False}))
         == 250
     )
+
+
+def test_true_false_count_map_indexes_the_units_array_by_the_integer_count():
+    # BUG-QT-08: exam 102 I.2 uses [0, 250, 1000] for 0/1/2 correct statements.
+    three = {
+        **TRUE_FALSE,
+        "maxUnits": 375,
+        "statements": [
+            {"id": "a", "text": "1"},
+            {"id": "b", "text": "2"},
+            {"id": "c", "text": "3"},
+        ],
+        "answerKey": {"a": True, "b": False, "c": True},
+        "scoringPolicy": {
+            "kind": "count_map",
+            "unitsByCorrectCount": [0, 125, 250, 375],
+        },
+    }
+    zero = _answer(statements={"a": False, "b": True, "c": False})
+    one = _answer(statements={"a": True, "b": True, "c": False})
+    two = _answer(statements={"a": True, "b": False, "c": False})
+    three_correct = _answer(statements={"a": True, "b": False, "c": True})
+    assert score_objective(three, zero) == 0
+    assert score_objective(three, one) == 125
+    assert score_objective(three, two) == 250
+    assert score_objective(three, three_correct) == 375
+
+    exam_102 = {
+        **TRUE_FALSE,
+        "maxUnits": 1000,
+        "scoringPolicy": {
+            "kind": "count_map",
+            "unitsByCorrectCount": [0, 250, 1000],
+        },
+    }
+    assert score_objective(exam_102, zero) == 0
+    assert score_objective(exam_102, one) == 250
+    assert score_objective(exam_102, two) == 1000
+
+
+def test_true_false_count_map_rejects_a_malformed_units_array():
+    broken = {
+        **TRUE_FALSE,
+        "scoringPolicy": {"kind": "count_map", "unitsByCorrectCount": "nope"},
+    }
+    with pytest.raises(JobError):
+        score_objective(broken, _answer(statements={"a": True, "b": False}))
 
 
 def test_summarize_results_separates_ungraded_max_units():
