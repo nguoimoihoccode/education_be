@@ -1,7 +1,6 @@
 import 'reflect-metadata';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
-import { AppModule } from './app.module';
 import { APP_ENTITIES } from './database/data-source';
 import {
   AttendanceRecord,
@@ -13,6 +12,12 @@ import {
 import { AiRetrievalLog } from './modules/ai/entities/ai-retrieval-log.entity';
 import { AiUsageLog } from './modules/ai/entities/ai-usage-log.entity';
 
+// ConfigModule.forRoot validates its schema when AppModule is evaluated; CI
+// has no DB env, so provide the required keys before importing it below.
+process.env.DB_HOST ??= 'localhost';
+process.env.DB_USERNAME ??= 'postgres';
+process.env.DB_DATABASE ??= 'stock_db';
+
 interface DynamicModuleLike {
   module?: { name?: string };
   imports?: DynamicModuleLike[];
@@ -22,6 +27,14 @@ interface DynamicModuleLike {
     useFactory?: (config: ConfigService) => Record<string, unknown>;
   }[];
 }
+
+let AppModule: object;
+
+beforeAll(() => {
+  // ts-jest runs CommonJS: load AppModule only after the env defaults above
+  // have been applied so ConfigModule validation sees DB_*.
+  ({ AppModule } = require('./app.module') as { AppModule: object }); // eslint-disable-line @typescript-eslint/no-require-imports
+});
 
 /** The options produced by TypeOrmModule.forRootAsync in AppModule. */
 function typeOrmOptions(): Record<string, unknown> {

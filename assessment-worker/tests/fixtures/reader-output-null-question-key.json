@@ -1,0 +1,164 @@
+{
+  "pageRole": "mixed",
+  "primaryPolygon": [
+    [0.037, 0.029],
+    [0.963, 0.029],
+    [0.963, 0.971],
+    [0.037, 0.971]
+  ],
+  "examCode": "102",
+  "questionFragments": [
+    {
+      "questionKey": "I.1",
+      "text": "Tỉ số truyền",
+      "kind": "single_choice",
+      "maxUnits": 1,
+      "options": [
+        {"id": "A", "text": "(n_1)/(x)"},
+        {"id": "B", "text": "2"}
+      ]
+    },
+    {
+      "questionKey": "I.2",
+      "text": "Nhận xét",
+      "kind": "true_false_group",
+      "maxUnits": 2,
+      "statements": [
+        {"id": "a", "text": "A đúng."},
+        {"id": "b", "text": "B đúng."}
+      ]
+    },
+    {
+      "questionKey": "II.1",
+      "text": "Nêu công dụng.",
+      "kind": "rubric_text",
+      "maxUnits": 1
+    }
+  ],
+  "regions": [
+    {
+      "regionKey": "p1_title",
+      "role": "exam_question",
+      "questionKey": null,
+      "polygon": [
+        [0.199, 0.031],
+        [0.799, 0.031],
+        [0.799, 0.129],
+        [0.199, 0.129]
+      ],
+      "text": "KIỂM TRA CÔNG NGHỆ 8 – GIỮA KỲ\nMã đề 102 · Thời gian 45 phút",
+      "content": {"title": "KIỂM TRA CÔNG NGHỆ 8 – GIỮA KỲ", "examCode": "102", "duration": "45 phút"},
+      "observationState": "readable"
+    },
+    {
+      "regionKey": "p1_I_1_question",
+      "role": "exam_question",
+      "questionKey": "I.1",
+      "polygon": [
+        [0.068, 0.158],
+        [0.368, 0.158],
+        [0.368, 0.278],
+        [0.068, 0.278]
+      ],
+      "text": "Câu I.1: Tỉ số truyền\nA. (n_1)/(x)\nB. 2",
+      "content": {
+        "kind": "single_choice",
+        "options": [
+          {"id": "A", "text": "(n_1)/(x)"},
+          {"id": "B", "text": "2"}
+        ]
+      },
+      "observationState": "readable"
+    },
+    {
+      "regionKey": "p1_I_1_choice",
+      "role": "student_choice",
+      "questionKey": "I.1",
+      "polygon": [
+        [0.088, 0.207],
+        [0.270, 0.207],
+        [0.270, 0.249],
+        [0.088, 0.249]
+      ],
+      "text": "A. (n_1)/(x)",
+      "content": {"selectedOptionId": "A", "ambiguityCodes": []},
+      "observationState": "readable"
+    },
+    {
+      "regionKey": "p1_I_2_question",
+      "role": "exam_question",
+      "questionKey": "I.2",
+      "polygon": [
+        [0.068, 0.323],
+        [0.883, 0.323],
+        [0.883, 0.457],
+        [0.068, 0.457]
+      ],
+      "text": "Câu I.2: Nhận xét\nNội dung\tĐ / S\na. A đúng.\tĐ / S\nb. B đúng.\tĐ / S",
+      "content": {
+        "kind": "true_false_group",
+        "statements": [
+          {"id": "a", "text": "A đúng."},
+          {"id": "b", "text": "B đúng."}
+        ]
+      },
+      "observationState": "readable"
+    },
+    {
+      "regionKey": "p1_I_2_choice_a",
+      "role": "student_choice",
+      "questionKey": "I.2",
+      "polygon": [
+        [0.779, 0.392],
+        [0.828, 0.392],
+        [0.828, 0.417],
+        [0.779, 0.417]
+      ],
+      "text": "Đ",
+      "content": {"statements": {"a": true}},
+      "observationState": "readable"
+    },
+    {
+      "regionKey": "p1_I_2_choice_b",
+      "role": "student_choice",
+      "questionKey": "I.2",
+      "polygon": [
+        [0.779, 0.432],
+        [0.815, 0.432],
+        [0.815, 0.457],
+        [0.779, 0.457]
+      ],
+      "text": "S",
+      "content": {"statements": {"b": false}},
+      "observationState": "readable"
+    },
+    {
+      "regionKey": "p1_II_1_question",
+      "role": "exam_question",
+      "questionKey": "II.1",
+      "polygon": [
+        [0.067, 0.500],
+        [0.922, 0.500],
+        [0.922, 0.557],
+        [0.067, 0.557]
+      ],
+      "text": "Câu II.1: Nêu công dụng.",
+      "content": {"kind": "rubric_text"},
+      "observationState": "readable"
+    },
+    {
+      "regionKey": "p1_II_1_text",
+      "role": "student_text",
+      "questionKey": "II.1",
+      "polygon": [
+        [0.087, 0.562],
+        [0.918, 0.562],
+        [0.918, 0.646],
+        [0.087, 0.646]
+      ],
+      "text": "Bộ truyền động đai dùng để truyền chuyển động quay giữa các trục đặt xa nhau, được ứng dụng trong chế tạo máy và các thiết bị cơ khí.",
+      "content": {"text": "Bộ truyền động đai dùng để truyền chuyển động quay giữa các trục đặt xa nhau, được ứng dụng trong chế tạo máy và các thiết bị cơ khí."},
+      "observationState": "readable"
+    }
+  ]
+}

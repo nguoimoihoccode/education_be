@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import uuid
 from typing import Any
 
 
@@ -114,6 +115,23 @@ def stringify(value: Any) -> str:
     out: list[str] = []
     _write(value, out)
     return "".join(out)
+
+
+def json_safe(value: Any) -> Any:
+    """Convert asyncpg ``uuid.UUID`` values inside JSON payloads to strings.
+
+    asyncpg returns uuid columns as ``uuid.UUID``; ``jsonb`` parameters and
+    ``stringify``/``hash`` only accept JSON types, which surfaced as
+    ``cannot serialise UUID`` in the extract path (BUG-QT-06). Only UUIDs are
+    converted — anything else still fails loudly if it is not JSON.
+    """
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(item) for item in value]
+    return value
 
 
 def stable(value: Any) -> Any:

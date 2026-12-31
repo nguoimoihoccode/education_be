@@ -111,12 +111,15 @@ SCHEMA = {
 _VALIDATOR = jsonschema.Draft7Validator(SCHEMA)
 
 
-def normalize_reader_polygons(value: Any) -> Any:
-    """Put reader output polygons on 0..1 like the layout (BUG-QT-04).
+def normalize_reader_output(value: Any) -> Any:
+    """Tolerate known reader-output variations before schema validation.
 
-    A model that answers coordinates on a 0–1000 or 0–100 scale is normalized
-    with the same helper as ``private_page``; invalid shapes are left as-is so
-    the schema rejects them with ``reader_schema_invalid``.
+    * coordinates on a 0–1000/0–100 scale are normalized with the same helper
+      as ``private_page``; invalid shapes are left as-is so the schema rejects
+      them with ``reader_schema_invalid`` (BUG-QT-04);
+    * a region whose ``questionKey`` is null (the model writes null when no
+      question is identifiable, though the optional schema field is a string)
+      has the key dropped (BUG-QT-07).
     """
     if not isinstance(value, dict):
         return value
@@ -129,16 +132,20 @@ def normalize_reader_polygons(value: Any) -> Any:
         normalized: list[Any] = []
         for region in regions:
             if isinstance(region, dict):
-                shape = normalize_polygon(region.get("polygon"))
+                updated = dict(region)
+                if "questionKey" in updated and updated["questionKey"] is None:
+                    updated.pop("questionKey")
+                shape = normalize_polygon(updated.get("polygon"))
                 if shape is not None:
-                    region = {**region, "polygon": shape}
+                    updated["polygon"] = shape
+                region = updated
             normalized.append(region)
         page["regions"] = normalized
     return page
 
 
 def validate_page_read(input: Any) -> dict[str, Any]:
-    candidate = normalize_reader_polygons(input)
+    candidate = normalize_reader_output(input)
     try:
         _VALIDATOR.validate(candidate)
     except jsonschema.ValidationError:

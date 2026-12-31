@@ -147,3 +147,24 @@ def test_rejects_reader_polygons_beyond_the_0_1000_scale():
     with pytest.raises(JobError) as error:
         validate_page_read(raw)
     assert str(error.value) == "reader_schema_invalid"
+
+
+def test_accepts_the_real_reader_payload_with_a_null_question_key_region():
+    import json
+
+    payload = json.loads(
+        (
+            Path(__file__).parent
+            / "fixtures"
+            / "reader-output-null-question-key.json"
+        ).read_text("utf-8")
+    )
+    # The title region carries an explicit null questionKey (BUG-QT-07).
+    assert payload["regions"][0]["questionKey"] is None
+    result = validate_page_read(payload)
+    assert len(result["regions"]) == 8
+    assert "questionKey" not in result["regions"][0]
+    assert all(
+        region.get("questionKey") is None or isinstance(region.get("questionKey"), str)
+        for region in result["regions"]
+    )

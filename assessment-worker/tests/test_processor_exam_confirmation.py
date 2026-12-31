@@ -1,13 +1,16 @@
-"""BUG-QT-05 regressions: reader kind aliases and manual exam confirmation.
+"""Regressions for the extract path after the worker split.
 
-The reader model answers ``questionFragments[].kind`` with its own vocabulary
-(``written``, ``true_false``) while the exam template uses ``rubric_text`` /
-``true_false_group``. A teacher who confirms an approved exam version through
-«Xác nhận phiên bản đề» (``manualExamVersionId``) must also be able to
-override a remaining evidence conflict, since the FE offers that form for
-``exam_code_conflict`` too.
+* BUG-QT-05 — the reader model answers ``questionFragments[].kind`` with its
+  own vocabulary (``written``, ``true_false``) while the exam template uses
+  ``rubric_text`` / ``true_false_group``; a teacher who confirms an approved
+  exam version through «Xác nhận phiên bản đề» (``manualExamVersionId``) must
+  also override a remaining evidence conflict.
+* BUG-QT-06 — asyncpg returns uuid columns as ``uuid.UUID`` objects; jsonb
+  payloads and ``policy_hash`` inputs must receive strings.
 """
 
+import json
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
@@ -42,6 +45,7 @@ async def _run(
     reader_exam_code: str,
     reader_fragments: list,
     manual: bool,
+    uuid_ids: bool = False,
 ):
     question = {
         "questionKey": "II.1",
@@ -73,7 +77,9 @@ async def _run(
         "input_revision": 1,
         "exam_version_id": "v1",
         "current_page_ids": ["page1"],
-        "current_answer_revision_ids": {"II.1": "answer1", "I.1": "answer2"},
+        "current_answer_revision_ids": {}
+        if uuid_ids
+        else {"II.1": "answer1", "I.1": "answer2"},
         "current_review_revision_id": None,
     }
     assessment = {"id": "a1", "max_score_units": 1250, "archived_at": None}
@@ -116,6 +122,7 @@ async def _run(
         "primary_polygon": [],
         "quality": {
             "privacyRevision": 1,
+            "routingHash": "hash",
             "reader": {
                 "examCode": reader_exam_code,
                 "primaryPolygon": [[0, 0], [1, 0], [1, 1], [0, 1]],
@@ -125,7 +132,36 @@ async def _run(
             },
         },
     }
+    uuid_regions = [
+        {
+            "id": uuid.uuid4(),
+            "page_id": "page1",
+            "region_key": "r1",
+            "role": "student_choice",
+            "polygon": [[0.1, 0.1], [0.4, 0.1], [0.4, 0.4]],
+            "text": "A",
+            "structured_content": {
+                "questionKey": "I.1",
+                "observationState": "readable",
+                "selectedOptionId": "A",
+            },
+        },
+        {
+            "id": uuid.uuid4(),
+            "page_id": "page1",
+            "region_key": "r2",
+            "role": "student_text",
+            "polygon": [[0.1, 0.5], [0.9, 0.5], [0.9, 0.8]],
+            "text": "Explain answer",
+            "structured_content": {
+                "questionKey": "II.1",
+                "observationState": "readable",
+            },
+        },
+    ]
     saved_reviews: list[dict] = []
+    inserted: list[tuple[str, dict]] = []
+    updated: list[tuple[str, dict]] = []
 
     class Connection:
         @asynccontextmanager
@@ -141,8 +177,10 @@ async def _run(
                 return None
             if sql == p.VERSION:
                 return version
+            if sql == p.PRIOR_ANSWER:
+                return None
             if sql == p.PREVIOUS_REVIEW:
-                return previous
+                return None if uuid_ids else previous
             if sql == p.PRESERVED:
                 return {
                     "id": args[0],
@@ -167,7 +205,7 @@ async def _run(
             if sql == p.PAGES:
                 return [page]
             if sql == p.REGIONS:
-                return []
+                return uuid_regions if uuid_ids else []
             raise AssertionError(f"unexpected SQL: {sql[:80]}")
 
     class Pool:
@@ -176,9 +214,13 @@ async def _run(
             yield Connection()
 
     async def insert(conn, table, values, **kwargs):
+        inserted.append((table, values))
         if table == "school_assessment_review_revisions":
             saved_reviews.append(values)
-        return [{"id": "new-id"}]
+        return [{"id": uuid.uuid4() if uuid_ids else "new-id"}]
+
+    async def update(conn, table, values, criteria, **kwargs):
+        updated.append((table, values))
 
     async def noop(*args, **kwargs):
         return None
@@ -197,7 +239,7 @@ async def _run(
     monkeypatch.setattr(p, "external_text_policy", lambda _: "pilot-v1")
     monkeypatch.setattr(p, "grade_released_text", grade)
     monkeypatch.setattr(p.write, "insert", insert)
-    monkeypatch.setattr(p.write, "update", noop)
+    monkeypatch.setattr(p.write, "update", update)
     data: dict = {"inputRevision": 1}
     if manual:
         data["manualExamVersionId"] = "v1"
@@ -206,17 +248,17 @@ async def _run(
         "school_id": "s1",
         "assessment_id": "a1",
         "submission_id": "sub1",
-        "stage": "grade",
+        "stage": "extract" if uuid_ids else "grade",
         "data": data,
         "routing_policy_hash": "hash",
         "created_at": datetime.now(timezone.utc),
     }
     await p.extract_or_grade(Pool(), None, tmp_path, job)
-    return saved_reviews
+    return saved_reviews, inserted, updated
 
 
 async def test_reader_kind_aliases_match_an_official_version(monkeypatch, tmp_path):
-    saved = await _run(
+    saved, _, _ = await _run(
         monkeypatch,
         tmp_path,
         reader_exam_code="102",
@@ -224,11 +266,16 @@ async def test_reader_kind_aliases_match_an_official_version(monkeypatch, tmp_pa
         manual=False,
     )
     assert len(saved) == 1
-    results = {item["questionKey"]: item["earnedUnits"] for item in saved[0]["effectiveResults"]}
+    results = {
+        item["questionKey"]: item["earnedUnits"]
+        for item in saved[0]["effectiveResults"]
+    }
     assert results == {"II.1": 1000, "I.1": 250}
 
 
-async def test_conflicting_evidence_without_manual_confirmation_pauses(monkeypatch, tmp_path):
+async def test_conflicting_evidence_without_manual_confirmation_pauses(
+    monkeypatch, tmp_path
+):
     with pytest.raises(p.JobError) as error:
         await _run(
             monkeypatch,
@@ -241,7 +288,7 @@ async def test_conflicting_evidence_without_manual_confirmation_pauses(monkeypat
 
 
 async def test_manual_confirmation_overrides_conflicting_evidence(monkeypatch, tmp_path):
-    saved = await _run(
+    saved, _, _ = await _run(
         monkeypatch,
         tmp_path,
         reader_exam_code="102",
@@ -251,8 +298,10 @@ async def test_manual_confirmation_overrides_conflicting_evidence(monkeypatch, t
     assert len(saved) == 1
 
 
-async def test_manual_confirmation_overrides_a_different_reader_exam_code(monkeypatch, tmp_path):
-    saved = await _run(
+async def test_manual_confirmation_overrides_a_different_reader_exam_code(
+    monkeypatch, tmp_path
+):
+    saved, _, _ = await _run(
         monkeypatch,
         tmp_path,
         reader_exam_code="999",
@@ -269,3 +318,52 @@ async def test_manual_confirmation_overrides_a_different_reader_exam_code(monkey
             manual=False,
         )
     assert str(error.value) == "exam_code_conflict"
+
+
+async def test_uuid_ids_from_asyncpg_are_serialised_in_jsonb_and_hashes(
+    monkeypatch, tmp_path
+):
+    saved, inserted, updated = await _run(
+        monkeypatch,
+        tmp_path,
+        reader_exam_code="102",
+        reader_fragments=ALIAS_FRAGMENTS,
+        manual=False,
+        uuid_ids=True,
+    )
+    assert len(saved) == 1
+    revision = saved[0]
+    manifest = revision["inputManifest"]
+    # jsonb payloads must be plain JSON (asyncpg's json codec rejects UUIDs).
+    assert json.dumps(manifest)
+    assert all(
+        isinstance(value, str) for value in manifest["answerRevisionIds"].values()
+    )
+    assert json.dumps(revision["effectiveResults"])
+    assert all(
+        isinstance(item["answerRevisionId"], str)
+        for item in revision["effectiveResults"]
+    )
+    assert all(
+        isinstance(region_id, str)
+        for item in revision["effectiveResults"]
+        for region_id in item["sourceRegionIds"]
+    )
+    by_table: dict[str, list[dict]] = {}
+    for table, values in inserted:
+        by_table.setdefault(table, []).append(values)
+    for answer in by_table["school_assessment_answer_revisions"]:
+        assert json.dumps(answer["sourceRegionIds"])
+        assert all(isinstance(region_id, str) for region_id in answer["sourceRegionIds"])
+    run = by_table["school_assessment_grading_runs"][0]
+    assert json.dumps(run["answerRevisionManifest"])
+    assert json.dumps(run["output"])
+    result_refs = [
+        values["resultRef"]
+        for _, values in updated
+        if isinstance(values, dict) and "resultRef" in values
+    ]
+    assert result_refs
+    for reference in result_refs:
+        assert json.dumps(reference)
+        assert all(isinstance(value, str) for value in reference.values())

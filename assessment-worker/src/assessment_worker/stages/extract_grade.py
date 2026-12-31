@@ -27,6 +27,7 @@ import asyncpg
 import jsonschema
 from jsonschema import FormatChecker
 
+from ..canonical import json_safe
 from ..db import write
 from ..db.jobs import JobError
 from ..domain.policy import hash as policy_hash
@@ -628,12 +629,14 @@ async def extract_or_grade(
                             ]
                         ),
                         "gradingSpecHash": policy_hash(document),
-                        "sourceRegionIds": [
-                            region["id"]
-                            for page in pages
-                            for region in page["regions"]
-                            if region["role"] == "exam_question"
-                        ],
+                        "sourceRegionIds": json_safe(
+                            [
+                                region["id"]
+                                for page in pages
+                                for region in page["regions"]
+                                if region["role"] == "exam_question"
+                            ]
+                        ),
                         "draftSource": "ai",
                     }
                     rows = await write.insert(
@@ -766,7 +769,7 @@ async def extract_or_grade(
             ),
             "statements": statements,
         }
-        region_ids = [region["id"] for region in regions]
+        region_ids = json_safe([region["id"] for region in regions])
         content_hash = policy_hash(
             {
                 "content": content,
@@ -1014,13 +1017,18 @@ async def extract_or_grade(
                 ):
                     flags.append(flag("low_confidence", old["questionKey"]))
 
-    manifest = {
-        "inputRevision": submission["input_revision"],
-        "examVersionId": version["id"],
-        "answerRevisionIds": {
-            answer["question_key"]: answer["id"] for answer in answers
-        },
-    }
+    # asyncpg hands back uuid.UUID objects for ids; jsonb parameters and
+    # policy_hash accept JSON types only (BUG-QT-06: "cannot serialise UUID").
+    results = json_safe(results)
+    manifest = json_safe(
+        {
+            "inputRevision": submission["input_revision"],
+            "examVersionId": version["id"],
+            "answerRevisionIds": {
+                answer["question_key"]: answer["id"] for answer in answers
+            },
+        }
+    )
     summary = summarize_results(results, assessment["max_score_units"])
     # Follow publication lock order: context -> submission -> job.
     async with pool.acquire() as connection:
@@ -1138,10 +1146,12 @@ async def extract_or_grade(
                 connection,
                 "school_assessment_jobs",
                 {
-                    "resultRef": {
-                        "runId": run_rows[0]["id"],
-                        "reviewRevisionId": review_id,
-                    }
+                    "resultRef": json_safe(
+                        {
+                            "runId": run_rows[0]["id"],
+                            "reviewRevisionId": review_id,
+                        }
+                    )
                 },
                 {"id": job["id"], "schoolId": job["school_id"]},
             )

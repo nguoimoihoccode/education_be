@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from assessment_worker.canonical import digest, hash_value, js_number
+from assessment_worker.canonical import digest, hash_value, js_number, json_safe
 
 FIXTURES = Path(__file__).parent / "fixtures"
 VECTORS = json.loads((FIXTURES / "hash-vectors.json").read_text())
@@ -57,3 +57,29 @@ def test_keys_sort_by_utf16_code_unit_not_code_point():
 
     value = stable({"�": "replacement", "\U0001f98a": "astral"})
     assert list(value) == ["\U0001f98a", "�"]
+
+
+def test_json_safe_turns_asyncpg_uuids_into_strings_for_hashes_and_jsonb():
+    import uuid
+
+    identifier = uuid.UUID("55595e10-7d5c-4179-90d5-c077ca68013a")
+    payload = {
+        "examVersionId": identifier,
+        "answerRevisionIds": {"I.1": identifier},
+        "sourceRegionIds": [identifier, "already-a-string"],
+        "nested": [{"answerRevisionId": identifier}],
+        "count": 2,
+        "same": False,
+    }
+    safe = json_safe(payload)
+    assert safe == {
+        "examVersionId": str(identifier),
+        "answerRevisionIds": {"I.1": str(identifier)},
+        "sourceRegionIds": [str(identifier), "already-a-string"],
+        "nested": [{"answerRevisionId": str(identifier)}],
+        "count": 2,
+        "same": False,
+    }
+    # hash_value/stringify accept the sanitized value (BUG-QT-06).
+    assert hash_value(safe) == hash_value(safe)
+    assert str(identifier) in json.dumps(safe)
