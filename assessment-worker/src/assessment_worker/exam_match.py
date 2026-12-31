@@ -25,6 +25,59 @@ _SPACE = re.compile(r"\s+")
 _MULTIPLICATION = re.compile(r"(?<=\d)[×x](?=\d)")
 _TRAILING_PUNCTUATION = re.compile(r"[.?:]+$")
 
+# Reader fragment kinds are free text from the vision model; BUG-QT-05 showed it
+# answering ``true_false``/``written`` while the exam template schema uses
+# ``true_false_group``/``rubric_text``. Aliases map onto the template kinds
+# before comparison; unknown kinds still conflict.
+_KIND_ALIASES = {
+    "single_choice": "single_choice",
+    "multiple_choice": "single_choice",
+    "multiple_choice_question": "single_choice",
+    "mcq": "single_choice",
+    "choice": "single_choice",
+    "true_false": "true_false_group",
+    "truefalse": "true_false_group",
+    "true_false_group": "true_false_group",
+    "true_false_set": "true_false_group",
+    "true_false_question": "true_false_group",
+    "tf": "true_false_group",
+    "tf_group": "true_false_group",
+    "short_answer": "short_answer",
+    "shortanswer": "short_answer",
+    "short": "short_answer",
+    "fill_blank": "short_answer",
+    "fill_in_blank": "short_answer",
+    "rubric_text": "rubric_text",
+    "written": "rubric_text",
+    "written_answer": "rubric_text",
+    "essay": "rubric_text",
+    "essay_text": "rubric_text",
+    "text": "rubric_text",
+    "free_text": "rubric_text",
+    "long_answer": "rubric_text",
+    "text_answer": "rubric_text",
+    "rubric_table": "rubric_table",
+    "table": "rubric_table",
+    "table_answer": "rubric_table",
+    "rubric_drawing": "rubric_drawing",
+    "drawing": "rubric_drawing",
+    "drawing_answer": "rubric_drawing",
+    "draw": "rubric_drawing",
+    "diagram": "rubric_drawing",
+}
+
+
+def normalize_fragment_kind(kind: Any) -> Any:
+    """Map a reader ``questionFragments[].kind`` onto the template kind.
+
+    Non-strings are returned unchanged (the caller skips the comparison);
+    unknown strings are returned unchanged so they still conflict.
+    """
+    if not isinstance(kind, str):
+        return kind
+    key = re.sub(r"[\s-]+", "_", kind.strip().lower())
+    return _KIND_ALIASES.get(key, kind)
+
 
 def printed_text(value: str) -> str:
     text = _SUPERSCRIPT.sub(
@@ -44,6 +97,11 @@ def printed_text(value: str) -> str:
     return _TRAILING_PUNCTUATION.sub("", text)
 
 
+def _entry_id(value: Any) -> str | None:
+    """Case-insensitive id key: the reader returns "a"/"b" for template "A"/"B"."""
+    return value.strip().casefold() if isinstance(value, str) else None
+
+
 def _entries_match(expected: Any, observed: Any) -> Evidence:
     if not isinstance(expected, list):
         return "match"
@@ -52,13 +110,17 @@ def _entries_match(expected: Any, observed: Any) -> Evidence:
     previous_index = -1
     incomplete = len(observed) < len(expected)
     for entry in observed:
-        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+        if not isinstance(entry, dict):
+            return "conflict"
+        entry_id = _entry_id(entry.get("id"))
+        if entry_id is None:
             return "conflict"
         index = next(
             (
                 position
                 for position, value in enumerate(expected)
-                if isinstance(value, dict) and value.get("id") == entry["id"]
+                if isinstance(value, dict)
+                and _entry_id(value.get("id")) == entry_id
             ),
             -1,
         )
@@ -88,8 +150,18 @@ def exam_evidence(
         question = questions.get(key) if isinstance(key, str) else None
         if question is None:
             return "conflict"
-        kind = fragment.get("kind")
-        if isinstance(kind, str) and kind != question.get("kind"):
+        kind = normalize_fragment_kind(fragment.get("kind"))
+        question_kind = question.get("kind")
+        # The reader classifies some written explanations as short_answer even
+        # when the template says rubric_text/rubric_table (BUG-QT-05); the
+        # template kind stays authoritative for scoring. A short_answer
+        # template question still requires short_answer.
+        if kind == "short_answer" and question_kind in (
+            "rubric_text",
+            "rubric_table",
+        ):
+            kind = "rubric_text"
+        if isinstance(kind, str) and kind != question_kind:
             # The approved rubric determines which response forms are allowed;
             # a reader's table/text classification is not an exam difference.
             text_table = {"rubric_text", "rubric_table"}

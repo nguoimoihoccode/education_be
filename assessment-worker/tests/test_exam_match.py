@@ -106,3 +106,154 @@ def test_does_not_treat_other_question_types_or_disallowed_forms_as_equivalent(k
     assert exam_evidence({"questions": [question]}, [
         {"questionKey": "II.1", "kind": "rubric_table", "text": "Q"}
     ]) == "conflict"
+
+
+@pytest.mark.parametrize("alias", [
+    "true_false", "truefalse", "TF", "true-false", "true_false_question",
+])
+def test_reader_true_false_aliases_match_a_true_false_group(alias):
+    template = {
+        "questions": [
+            {
+                "questionKey": "I.2",
+                "kind": "true_false_group",
+                "text": "Nhận xét các ý sau",
+                "statements": [
+                    {"id": "a", "text": "A đúng."},
+                    {"id": "b", "text": "B đúng."},
+                ],
+            }
+        ]
+    }
+    fragment = {
+        "questionKey": "I.2",
+        "kind": alias,
+        "text": "Nhận xét các ý sau",
+        "statements": [
+            {"id": "a", "text": "A đúng."},
+            {"id": "b", "text": "B đúng."},
+        ],
+    }
+    assert exam_evidence(template, [fragment]) == "match"
+
+
+@pytest.mark.parametrize("alias", ["written", "written_answer", "essay", "text", "long_answer"])
+def test_reader_written_aliases_match_a_rubric_text_question(alias):
+    template = {
+        "questions": [
+            {
+                "questionKey": "II.1",
+                "kind": "rubric_text",
+                "text": "Nêu công dụng của bộ truyền động đai.",
+            }
+        ]
+    }
+    fragment = {
+        "questionKey": "II.1",
+        "kind": alias,
+        "text": "Nêu công dụng của bộ truyền động đai.",
+    }
+    assert exam_evidence(template, [fragment]) == "match"
+
+
+def test_an_unknown_reader_kind_still_conflicts():
+    template = {
+        "questions": [
+            {"questionKey": "I.1", "kind": "single_choice", "text": "Chọn đáp án"}
+        ]
+    }
+    fragment = {"questionKey": "I.1", "kind": "banana", "text": "Chọn đáp án"}
+    assert exam_evidence(template, [fragment]) == "conflict"
+
+
+def test_written_alias_does_not_match_a_drawing_question():
+    template = {
+        "questions": [
+            {"questionKey": "II.2", "kind": "rubric_drawing", "text": "Vẽ sơ đồ"}
+        ]
+    }
+    fragment = {"questionKey": "II.2", "kind": "written", "text": "Vẽ sơ đồ"}
+    assert exam_evidence(template, [fragment]) == "conflict"
+
+
+def test_matches_a_real_reader_fragment_set_with_case_and_kind_aliases():
+    """Exact reader output from the live production run 4b71452c (BUG-QT-05)."""
+    template = {
+        "examCode": "102",
+        "maxScoreUnits": 2250,
+        "questions": [
+            {
+                "questionKey": "I.1",
+                "kind": "single_choice",
+                "text": "Tỉ số truyền được kí hiệu là:",
+                "maxUnits": 250,
+                "options": [
+                    {"id": "A", "text": "i = n1/n2"},
+                    {"id": "B", "text": "i = 2"},
+                ],
+            },
+            {
+                "questionKey": "I.2",
+                "kind": "true_false_group",
+                "text": "Nhận xét các ý sau:",
+                "maxUnits": 1000,
+                "statements": [
+                    {"id": "a", "text": "A đúng."},
+                    {"id": "b", "text": "B đúng."},
+                ],
+            },
+            {
+                "questionKey": "II.1",
+                "kind": "rubric_text",
+                "text": "Nêu công dụng.",
+                "maxUnits": 1000,
+            },
+        ],
+    }
+    fragments = [
+        {
+            "questionKey": "I.1",
+            "kind": "multiple_choice",
+            "text": "Tỉ số truyền được kí hiệu là:",
+            "options": [
+                {"id": "a", "text": "i = n1/n2"},
+                {"id": "b", "text": "i = 2"},
+            ],
+        },
+        {
+            "questionKey": "I.2",
+            "kind": "true_false",
+            "text": "Nhận xét các ý sau:",
+            "statements": [
+                {"id": "A", "text": "A đúng."},
+                {"id": "B", "text": "B đúng."},
+            ],
+        },
+        {
+            "questionKey": "II.1",
+            "kind": "short_answer",
+            "text": "Nêu công dụng.",
+        },
+    ]
+    assert exam_evidence(template, fragments) == "match"
+
+
+def test_short_answer_template_still_requires_short_answer():
+    template = {
+        "questions": [
+            {"questionKey": "I.3", "kind": "short_answer", "text": "Số 5"}
+        ]
+    }
+    assert (
+        exam_evidence(
+            template,
+            [{"questionKey": "I.3", "kind": "short_answer", "text": "Số 5"}],
+        )
+        == "match"
+    )
+    assert (
+        exam_evidence(
+            template, [{"questionKey": "I.3", "kind": "written", "text": "Số 5"}]
+        )
+        == "conflict"
+    )

@@ -433,7 +433,18 @@ async def extract_or_grade(
                 submission["assessment_id"],
             )
         version = _version(row) if row is not None else None
-    if version and codes and version["exam_code"] != codes[0]:
+    # A teacher-confirmed version (assignExamVersion records an audited
+    # exam_version_assigned event) is authoritative even when the reader saw a
+    # different code (BUG-QT-05).
+    manual_confirmed = bool(
+        version and data.get("manualExamVersionId") == version["id"]
+    )
+    if (
+        version
+        and codes
+        and version["exam_code"] != codes[0]
+        and not manual_confirmed
+    ):
         return await stop_with_evidence("exam_code_conflict")
     exam_code = (codes[0] if codes else None) or (
         version["exam_code"] if version else None
@@ -646,7 +657,11 @@ async def extract_or_grade(
     manual = data.get("manualExamVersionId") == version["id"]
     if version["draft_source"] == "official" or manual:
         evidence = exam_evidence(template, fragments)
-        if evidence == "conflict" or (evidence == "incomplete" and not manual):
+        # The FE shows the «Xác nhận phiên bản đề» form for exam_code_conflict
+        # as well as exam_version_confirmation_required, so a manual
+        # confirmation must override both conflict and incomplete evidence
+        # (BUG-QT-05). The confirmation is audited by assignExamVersion.
+        if not manual and evidence in ("conflict", "incomplete"):
             return await stop_with_evidence(
                 "exam_code_conflict"
                 if evidence == "conflict"
