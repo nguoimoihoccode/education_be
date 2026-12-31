@@ -66,7 +66,7 @@ UPDATE school_assessment_jobs
     FOR UPDATE SKIP LOCKED)
 RETURNING id,assessment_id,stage,school_id,submission_id,data,created_at,
           routing_policy_hash,routing_version,attempt_count,lease_token,
-          result_ref
+          result_ref,last_error_code
 """
 
 HEARTBEAT = """

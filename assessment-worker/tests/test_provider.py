@@ -620,3 +620,109 @@ def test_local_profile_maps_layout_screening_to_the_image_reader_agent() -> None
         local_profile(cfg, "privacy_layout", True)
         is cfg["profiles"]["test-google"]
     )
+
+
+# --- BUG-QT-17: a retry after a validation failure must not replay the cache --
+
+
+def _local_cfg_with_reader() -> dict[str, Any]:
+    return {
+        **CFG,
+        "agents": {
+            **CFG["agents"],
+            "image_reader": {
+                "mode": "model",
+                "primaryProfileId": "test-google",
+            },
+        },
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("code", "role"),
+    [
+        ("privacy_layout_review_required", "privacy_layout"),
+        ("reader_schema_invalid", "image_reader"),
+    ],
+)
+async def test_retry_after_validation_failure_calls_the_model_again(
+    monkeypatch: pytest.MonkeyPatch, code: str, role: str
+) -> None:
+    _set_inference_env(monkeypatch)
+    calls: list[str] = []
+
+    async def fake_local(*args: Any, **kwargs: Any) -> Any:
+        calls.append(role)
+        return _openai(
+            '{"fresh": true}', {"prompt_tokens": 10, "completion_tokens": 5}
+        )
+
+    monkeypatch.setattr(
+        provider_module, "run_local_inference_response", fake_local
+    )
+    key = "assessment/school/assessment/provider/cached.json"
+    storage = _FakeStorage()
+    storage.objects.append(
+        (
+            key,
+            json.dumps({"output": {"stale": True}}).encode(),
+            "application/json",
+        )
+    )
+    connection = _FakeConnection([], cached_key=key)
+    models = AssessmentModels(
+        _FakePool(connection), storage, _local_cfg_with_reader()  # type: ignore[arg-type]
+    )
+    job = {**JOB, "last_error_code": code}
+    assert await models.json(job, role, "", {}) == {"fresh": True}
+    assert len(calls) == 1
+    assert connection.call_id == 1
+
+
+@pytest.mark.asyncio
+async def test_retry_keeps_the_cache_for_other_roles_and_other_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_inference_env(monkeypatch)
+
+    async def no_call(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("a cached response must be reused")
+
+    monkeypatch.setattr(
+        provider_module, "run_local_inference_response", no_call
+    )
+    key = "assessment/school/assessment/provider/cached.json"
+    storage = _FakeStorage()
+    storage.objects.append(
+        (
+            key,
+            json.dumps({"output": {"cached": True}}).encode(),
+            "application/json",
+        )
+    )
+    connection = _FakeConnection([], cached_key=key)
+    models = AssessmentModels(
+        _FakePool(connection), storage, _local_cfg_with_reader()  # type: ignore[arg-type]
+    )
+    # A layout failure does not invalidate the reader's cached answer.
+    assert (
+        await models.json(
+            {**JOB, "last_error_code": "privacy_layout_review_required"},
+            "image_reader",
+            "",
+            {},
+        )
+        == {"cached": True}
+    )
+    # A reader failure does not invalidate the layout's cached answer.
+    assert (
+        await models.json(
+            {**JOB, "last_error_code": "reader_schema_invalid"},
+            "privacy_layout",
+            "",
+            {},
+        )
+        == {"cached": True}
+    )
+    assert connection.call_id == 0

@@ -53,6 +53,9 @@ async def test_claims_a_pending_job_and_counts_the_attempt(pool):
     assert claimed is not None
     assert str(claimed["id"]) == job_id
     assert claimed["data"] == {"inputRevision": 2}
+    # The provider cache needs the previous error to decide a retry re-asks
+    # the model (BUG-QT-17).
+    assert claimed["last_error_code"] is None
     row = await pool.fetchrow(
         "SELECT state,attempt_count,fencing_token,lease_owner FROM "
         "school_assessment_jobs WHERE id=$1",

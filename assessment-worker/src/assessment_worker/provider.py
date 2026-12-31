@@ -43,6 +43,25 @@ SELECT response_object_key
  LIMIT 1
 """
 
+# A retry after one of these errors must not replay the cached model answer
+# for the role that produced it: the cached answer is exactly what failed
+# validation, so replaying it would fail identically (BUG-QT-17).
+_RETRY_SKIPS_CACHE = {
+    "privacy_layout_review_required": "privacy_layout",
+    "reader_schema_invalid": "image_reader",
+    "reader_duplicate_region": "image_reader",
+    "reader_background_evidence": "image_reader",
+    "marking_guide_invalid": "key_builder",
+    "template_schema_invalid": "key_builder",
+    "template_score_invalid": "key_builder",
+}
+
+
+def skip_cached_response(job: Mapping[str, Any], role: str) -> bool:
+    """Whether a retried job must ask the model again instead of the cache."""
+    return _RETRY_SKIPS_CACHE.get(job.get("last_error_code") or "") == role
+
+
 JOB_LOCK = """
 SELECT lease_token,state,lease_until
   FROM school_assessment_jobs
@@ -215,13 +234,14 @@ class AssessmentModels:
                 "profileHash": profile_hash,
             }
         )
-        async with self.pool.acquire() as connection:
-            prior = await connection.fetchrow(CACHE, job["id"], request_hash)
-        if prior is not None and prior["response_object_key"]:
-            payload = await self.storage.read(
-                prior["response_object_key"], 2 * 1024 * 1024
-            )
-            return json.loads(payload.decode("utf-8"))["output"]
+        if not skip_cached_response(job, role):
+            async with self.pool.acquire() as connection:
+                prior = await connection.fetchrow(CACHE, job["id"], request_hash)
+            if prior is not None and prior["response_object_key"]:
+                payload = await self.storage.read(
+                    prior["response_object_key"], 2 * 1024 * 1024
+                )
+                return json.loads(payload.decode("utf-8"))["output"]
         reservation = (
             local_reservation_micros(profile, estimated_input)
             if local
