@@ -4,13 +4,11 @@ import { DataSource, QueryRunner } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import { userInfo } from 'node:os';
 import baseline from '../../database/data-source';
-import { AddAssessmentFoundation1910000000000 } from '../../database/migrations/1910000000000-AddAssessmentFoundation';
-import { AddAssessmentProcessing1910000000001 } from '../../database/migrations/1910000000001-AddAssessmentProcessing';
-import { AddAssessmentPublications1910000000002 } from '../../database/migrations/1910000000002-AddAssessmentPublications';
-import { AddAssessmentPilotScopes1920000000000 } from '../../database/migrations/1920000000000-AddAssessmentPilotScopes';
+import { ResetAssessmentSchema1940000000000 } from '../../database/migrations/1940000000000-ResetAssessmentSchema';
 import * as E from './entities/assessment.entities';
 import { GradeEntry } from '../school/entities';
 import { AssessmentService } from './assessment.service';
+import { AssessmentRetentionService } from './services/assessment-retention.service';
 import { hash } from './domain/assessment.policy';
 const suite =
   process.env.ASSESSMENT_TEST_PG === 'true' ? describe : describe.skip;
@@ -45,10 +43,7 @@ suite(
       await runner.query(
         'CREATE TABLE schools(id uuid PRIMARY KEY);CREATE TABLE users(id integer PRIMARY KEY);CREATE TABLE school_classes(id uuid PRIMARY KEY,school_id uuid);CREATE TABLE school_subjects(id uuid PRIMARY KEY,school_id uuid);CREATE TABLE school_academic_years(id uuid PRIMARY KEY,school_id uuid);CREATE TABLE school_grades(id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),school_id uuid,class_id uuid,subject_id uuid,student_id integer,test_type varchar(20),coefficient smallint,score numeric(4,1),date date,term smallint,quiz_session_id uuid,homework_id uuid,created_at timestamp DEFAULT now(),updated_at timestamp DEFAULT now())',
       );
-      await new AddAssessmentFoundation1910000000000().up(runner);
-      await new AddAssessmentProcessing1910000000001().up(runner);
-      await new AddAssessmentPublications1910000000002().up(runner);
-      await new AddAssessmentPilotScopes1920000000000().up(runner);
+      await new ResetAssessmentSchema1940000000000().up(runner);
       scoped = {
         manager: runner.manager,
         transaction: (fn: any) => runner.manager.transaction(fn),
@@ -444,6 +439,148 @@ suite(
           where: { eventType: 'finalized' },
         }),
       ).toBe(1);
+    });
+    it('purges finalized submission artifacts after the retention window and keeps grades/audit', async () => {
+      const f = await reviewFixture();
+      const m = runner.manager;
+      await f.service.approveReview(
+        7,
+        f.assessment.id,
+        f.submission.id,
+        approvalRequest(f.item),
+      );
+      const finalized = await f.service.finalize(
+        7,
+        f.assessment.id,
+        { items: [f.item] },
+        'retention-finalize',
+      );
+      expect(finalized.items[0]).toMatchObject({ outcome: 'finalized' });
+      const base = `assessment/${f.schoolId}/${f.assessment.id}`;
+      const asset = await m.save(
+        E.AssessmentAsset,
+        m.create(E.AssessmentAsset, {
+          schoolId: f.schoolId,
+          assessmentId: f.assessment.id,
+          submissionId: f.submission.id,
+          purpose: 'student_work',
+          originalName: 'p1.jpg',
+          declaredMime: 'image/jpeg',
+          verifiedMime: 'image/jpeg',
+          byteSize: 10,
+          sha256: 'b'.repeat(64),
+          stagingKey: `${base}/staging/${randomUUID()}`,
+          sealedKey: `${base}/sealed/${randomUUID()}`,
+          state: 'sealed',
+          uploadExpiresAt: new Date(),
+        }),
+      );
+      const page = await m.save(
+        E.AssessmentPage,
+        m.create(E.AssessmentPage, {
+          schoolId: f.schoolId,
+          assessmentId: f.assessment.id,
+          submissionId: f.submission.id,
+          assetId: asset.id,
+          sourcePageNumber: 1,
+          analysisRevision: 1,
+          widthPx: 100,
+          heightPx: 100,
+          analysisObjectKey: `${base}/analysis/${randomUUID()}.jpg`,
+          pageRole: 'student_work',
+          primaryPolygon: {},
+          transformToOriginal: {},
+          quality: {},
+        }),
+      );
+      const job = await m.save(
+        E.AssessmentJob,
+        m.create(E.AssessmentJob, {
+          schoolId: f.schoolId,
+          assessmentId: f.assessment.id,
+          submissionId: f.submission.id,
+          stage: 'extract',
+          scopeKey: 'retention',
+          inputHash: 'retention',
+          data: { inputRevision: 1 },
+          state: 'succeeded',
+          nextAttemptAt: new Date(),
+          resultRef: {},
+          routingPolicyHash: 'routing',
+          producerAgent: 'test',
+        }),
+      );
+      const call = await m.save(
+        E.AssessmentProviderCall,
+        m.create(E.AssessmentProviderCall, {
+          schoolId: f.schoolId,
+          jobId: job.id,
+          attemptNumber: 1,
+          profileHash: 'profile',
+          provider: 'deepseek',
+          modelRequested: 'model',
+          purpose: 'image_reader',
+          requestHash: 'request',
+          responseObjectKey: `${base}/provider/${randomUUID()}.json`,
+          state: 'succeeded',
+          inputUsage: {},
+          outputUsage: {},
+          reservedCostMicros: 0,
+        }),
+      );
+      const exportRow = await m.save(
+        E.AssessmentExport,
+        m.create(E.AssessmentExport, {
+          schoolId: f.schoolId,
+          assessmentId: f.assessment.id,
+          format: 'pdf',
+          snapshotManifest: {},
+          state: 'completed',
+          outputObjectKey: `${base}/exports/${randomUUID()}.pdf`,
+          createdBy: 7,
+          expiresAt: new Date(Date.now() - 86400000),
+        }),
+      );
+      const publication = await m.findOneByOrFail(E.AssessmentPublication, {
+        submissionId: f.submission.id,
+      });
+      await m.update(
+        E.AssessmentPublication,
+        { id: publication.id },
+        { finalizedAt: new Date(Date.now() - 31 * 86400000) },
+      );
+      const deleted: string[] = [];
+      const retention = new AssessmentRetentionService(scoped, {
+        delete: async (key: string) => {
+          deleted.push(key);
+        },
+      });
+      const result = await retention.sweep(new Date());
+      expect(result).toMatchObject({
+        disabled: false,
+        submissionsPurged: 1,
+        exportsPurged: 1,
+        errors: 0,
+      });
+      expect(new Set(deleted)).toEqual(
+        new Set([
+          asset.stagingKey,
+          asset.sealedKey,
+          page.analysisObjectKey,
+          `${base}/analysis-source/${page.id}.jpg`,
+          call.responseObjectKey,
+          exportRow.outputObjectKey,
+        ]),
+      );
+      const after = await m.findOneByOrFail(E.AssessmentSubmission, {
+        id: f.submission.id,
+      });
+      expect(after.artifactsPurgedAt).not.toBeNull();
+      expect(await m.count(GradeEntry)).toBe(1);
+      expect(await m.count(E.AssessmentPublication)).toBe(1);
+      const again = await retention.sweep(new Date());
+      expect(again).toMatchObject({ submissionsPurged: 0, exportsPurged: 0 });
+      expect(deleted.length).toBe(6);
     });
     it('reports tokens and money per assessment and per school day, keeping unknown cost apart', async () => {
       const f = await fixture();

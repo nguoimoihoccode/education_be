@@ -96,6 +96,7 @@ services:
       ASSESSMENT_LOCAL_UPLOAD_SECRET: ${ASSESSMENT_LOCAL_UPLOAD_SECRET:-}
       ASSESSMENT_LOCAL_UPLOAD_URL: ${ASSESSMENT_LOCAL_UPLOAD_URL:-/api/assessments/local-uploads}
       ASSESSMENT_ROUTING_CONFIG_PATH: ${ASSESSMENT_ROUTING_CONFIG_PATH:-}
+      ASSESSMENT_RETENTION_DAYS: ${ASSESSMENT_RETENTION_DAYS:-30}
     volumes:
       - ./keys:/app/keys:ro
       - ${ASSESSMENT_CONFIG_DIR:-./assessment-config}:/app/assessment-config:ro

@@ -1,6 +1,8 @@
 export const ASSESSMENT_STORAGE = Symbol('ASSESSMENT_STORAGE');
 export interface AssessmentStoragePort {
   read?(key: string, limit?: number): Promise<Buffer>;
+  /** Remove one object (missing object is not an error). */
+  delete?(key: string): Promise<void>;
   createUpload(asset: {
     id: string;
     schoolId: string;

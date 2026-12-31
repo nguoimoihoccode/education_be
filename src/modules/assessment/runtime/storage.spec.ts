@@ -218,6 +218,71 @@ describe('official marking guide uploads', () => {
     return Buffer.from(bytes);
   }
 
+  it('deletes a local object, ignores a missing one and rejects traversal', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'assessment-delete-'));
+    const previous = {
+      driver: process.env.ASSESSMENT_STORAGE_DRIVER,
+      dir: process.env.ASSESSMENT_LOCAL_STORAGE_DIR,
+    };
+    process.env.ASSESSMENT_STORAGE_DRIVER = 'local';
+    process.env.ASSESSMENT_LOCAL_STORAGE_DIR = root;
+    try {
+      const storage = new AssessmentStorage();
+      const key = 'assessment/school/assessment/sealed/asset/file';
+      await storage.put(key, Buffer.from('bytes'), 'image/jpeg');
+      await storage.delete(key);
+      await expect(fs.stat(path.join(root, key))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      await expect(storage.delete(key)).resolves.toBeUndefined();
+      await expect(storage.delete('../escape')).rejects.toThrow(
+        'invalid_object_key',
+      );
+      await expect(storage.delete('assessment/../escape')).rejects.toThrow(
+        'invalid_object_key',
+      );
+      await expect(storage.delete('')).rejects.toThrow('invalid_object_key');
+    } finally {
+      if (previous.driver === undefined)
+        delete process.env.ASSESSMENT_STORAGE_DRIVER;
+      else process.env.ASSESSMENT_STORAGE_DRIVER = previous.driver;
+      if (previous.dir === undefined)
+        delete process.env.ASSESSMENT_LOCAL_STORAGE_DIR;
+      else process.env.ASSESSMENT_LOCAL_STORAGE_DIR = previous.dir;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('deletes an S3 object by key', async () => {
+    const previous = {
+      driver: process.env.ASSESSMENT_STORAGE_DRIVER,
+      bucket: process.env.ASSESSMENT_S3_BUCKET,
+    };
+    delete process.env.ASSESSMENT_STORAGE_DRIVER;
+    process.env.ASSESSMENT_S3_BUCKET = 'private-test';
+    try {
+      const send = jest.fn().mockResolvedValue({});
+      const storage = new AssessmentStorage();
+      Object.defineProperty(storage, 'client', { value: { send } });
+      const key = 'assessment/school/assessment/sealed/asset/file';
+      await storage.delete(key);
+      expect(send).toHaveBeenCalledTimes(1);
+      const command = send.mock.calls[0][0];
+      expect(command.constructor.name).toBe('DeleteObjectCommand');
+      expect(command.input).toMatchObject({
+        Bucket: 'private-test',
+        Key: key,
+      });
+    } finally {
+      if (previous.driver === undefined)
+        delete process.env.ASSESSMENT_STORAGE_DRIVER;
+      else process.env.ASSESSMENT_STORAGE_DRIVER = previous.driver;
+      if (previous.bucket === undefined)
+        delete process.env.ASSESSMENT_S3_BUCKET;
+      else process.env.ASSESSMENT_S3_BUCKET = previous.bucket;
+    }
+  });
+
   it('rejects a ZIP lacking the DOCX document parts', async () => {
     const zip = new JSZip();
     zip.file('arbitrary.txt', 'content');

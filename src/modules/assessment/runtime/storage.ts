@@ -284,6 +284,32 @@ export class AssessmentStorage implements AssessmentStoragePort {
     }
     return Buffer.concat(chunks);
   }
+  /**
+   * Delete one object. Missing objects are ignored so a retention sweep can be
+   * retried safely after a partial run.
+   */
+  async delete(key: string): Promise<void> {
+    if (
+      !key ||
+      key.startsWith('/') ||
+      key.includes('\\') ||
+      key.split('/').some((part) => !part || part === '.' || part === '..')
+    )
+      throw new Error('invalid_object_key');
+    if (this.localDriver) {
+      const file = this.localPath(key);
+      try {
+        await fs.unlink(file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+        throw error;
+      }
+      return;
+    }
+    await this.s3().send(
+      new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
+  }
   async put(key: string, bytes: Buffer, mime: string): Promise<string | null> {
     if (this.localDriver) {
       await this.writeLocal(key, bytes);

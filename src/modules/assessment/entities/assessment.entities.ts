@@ -136,6 +136,9 @@ export class AssessmentSubmission extends AssessmentTenantRow {
   currentReviewRevisionId: string | null;
   @Column({ name: 'deleted_at', type: 'timestamptz', nullable: true })
   deletedAt: Date | null;
+  /** Set by the retention sweep once the submission's binary artifacts are deleted. */
+  @Column({ name: 'artifacts_purged_at', type: 'timestamptz', nullable: true })
+  artifactsPurgedAt: Date | null;
 }
 
 @Entity('school_assessment_assets')
