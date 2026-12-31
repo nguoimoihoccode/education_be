@@ -85,54 +85,33 @@ def _valid_usage(value: Any) -> int | None:
     return number if 0 <= number <= SAFE_INTEGER else None
 
 
-_MISSING = object()
-
-
 def parse_provider_response(
     profile: Mapping[str, Any], raw: Any
 ) -> dict[str, Any]:
+    """Parse the OpenAI chat shape returned by the inference sidecar.
+
+    Every model call goes through the LiteLLM Router, which normalises all
+    providers (including Google) to OpenAI ``choices[0].message`` and
+    ``usage.prompt_tokens/completion_tokens``. ``profile`` is kept for callers
+    that pass the routing profile, but the response dialect no longer varies.
+    """
+    del profile
     text: str | None
-    input_tokens: int | None = None
-    output_tokens: int | None = None
-    model_reported: str | None = None
     body = raw if isinstance(raw, dict) else {}
-    if profile["apiDialect"] == "google_generate_content":
-        candidates = body.get("candidates") or []
-        candidate = candidates[0] if candidates else None
-        if not candidate or candidate.get("finishReason") != "STOP":
-            raise JobError("provider_output_incomplete")
-        parts = (candidate.get("content") or {}).get("parts") or []
-        text = "".join(
-            part.get("text") or ""
-            for part in parts
-            if not part.get("thought")
-        )
-        usage = body.get("usageMetadata") or {}
-        input_tokens = _valid_usage(usage.get("promptTokenCount"))
-        completion = _valid_usage(usage.get("candidatesTokenCount"))
-        # ``undefined`` means "no thinking" (0); an explicit JSON null is a
-        # malformed usage block and must not count as zero.
-        reported = usage.get("thoughtsTokenCount", _MISSING)
-        thoughts = 0 if reported is _MISSING else _valid_usage(reported)
-        output_tokens = (
-            _valid_usage(completion + thoughts)
-            if completion is not None and thoughts is not None
-            else None
-        )
-        model_reported = body.get("modelVersion") or None
-    else:
-        choices = body.get("choices") or []
-        choice = choices[0] if choices else None
-        message = (choice or {}).get("message") or {}
-        if not choice or choice.get("finish_reason") != "stop" or message.get(
-            "refusal"
-        ):
-            raise JobError("provider_output_incomplete")
-        text = message.get("content")
-        usage = body.get("usage") or {}
-        input_tokens = _valid_usage(usage.get("prompt_tokens"))
-        output_tokens = _valid_usage(usage.get("completion_tokens"))
-        model_reported = body.get("model") or None
+    choices = body.get("choices") or []
+    choice = choices[0] if choices else None
+    message = (choice or {}).get("message") or {}
+    if (
+        not choice
+        or choice.get("finish_reason") != "stop"
+        or message.get("refusal")
+    ):
+        raise JobError("provider_output_incomplete")
+    text = message.get("content")
+    usage = body.get("usage") or {}
+    input_tokens = _valid_usage(usage.get("prompt_tokens"))
+    output_tokens = _valid_usage(usage.get("completion_tokens"))
+    model_reported = body.get("model") or None
     if not text or len(text) > 200000:
         raise JobError("provider_json_invalid")
     try:

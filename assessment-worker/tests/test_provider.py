@@ -35,14 +35,16 @@ PROFILE = {
 }
 
 
-def _google(text: str, usage: dict[str, Any] | None = None) -> dict[str, Any]:
+def _openai(text: str, usage: dict[str, Any] | None = None) -> dict[str, Any]:
+    """OpenAI chat shape — what the LiteLLM Router returns for every provider."""
     body: dict[str, Any] = {
-        "candidates": [
-            {"finishReason": "STOP", "content": {"parts": [{"text": text}]}}
-        ]
+        "choices": [
+            {"finish_reason": "stop", "message": {"content": text}}
+        ],
+        "model": "deepseek-v4.1-flash",
     }
     if usage is not None:
-        body["usageMetadata"] = usage
+        body["usage"] = usage
     return body
 
 
@@ -51,10 +53,10 @@ def test_truncated_output_is_rejected() -> None:
         parse_provider_response(
             PROFILE,
             {
-                "candidates": [
+                "choices": [
                     {
-                        "finishReason": "MAX_TOKENS",
-                        "content": {"parts": [{"text": "{}"}]},
+                        "finish_reason": "length",
+                        "message": {"content": "{}"},
                     }
                 ]
             },
@@ -63,34 +65,42 @@ def test_truncated_output_is_rejected() -> None:
 
 def test_malformed_json_is_rejected_and_usage_is_preserved() -> None:
     with pytest.raises(JobError, match="provider_json_invalid"):
-        parse_provider_response(PROFILE, _google("not json"))
+        parse_provider_response(PROFILE, _openai("not json"))
     result = parse_provider_response(
         PROFILE,
-        _google(
+        _openai(
             '{"ok":true}',
-            {"promptTokenCount": 10, "candidatesTokenCount": 2,
-             "thoughtsTokenCount": 3},
+            {"prompt_tokens": 10, "completion_tokens": 2},
         ),
     )
-    assert result["outputTokens"] == 5
-    assert result["usageComplete"] is True
-
-
-def test_absent_thinking_tokens_count_as_zero() -> None:
-    result = parse_provider_response(
-        PROFILE, _google("{}", {"promptTokenCount": 10, "candidatesTokenCount": 2})
-    )
     assert result["outputTokens"] == 2
+    assert result["inputTokens"] == 10
+    assert result["usageComplete"] is True
+    assert result["modelReported"] == "deepseek-v4.1-flash"
+
+
+def test_provider_native_google_shape_is_rejected() -> None:
+    """LiteLLM normalises Google to the OpenAI chat shape; a raw candidate
+    payload must not be scored as an empty answer."""
+    with pytest.raises(JobError, match="provider_output_incomplete"):
+        parse_provider_response(
+            PROFILE,
+            {
+                "candidates": [
+                    {"finishReason": "STOP", "content": {"parts": [{"text": "{}"}]}}
+                ]
+            },
+        )
 
 
 @pytest.mark.parametrize("completion", [None, -1, math.nan, 1.5])
 def test_incomplete_completion_usage_keeps_the_reservation(
     completion: Any,
 ) -> None:
-    usage: dict[str, Any] = {"promptTokenCount": 10}
+    usage: dict[str, Any] = {"prompt_tokens": 10}
     if completion is not None:
-        usage["candidatesTokenCount"] = completion
-    result = parse_provider_response(PROFILE, _google("{}", usage))
+        usage["completion_tokens"] = completion
+    result = parse_provider_response(PROFILE, _openai("{}", usage))
     assert result["usageComplete"] is False
     assert result["outputTokens"] is None
 
@@ -282,7 +292,7 @@ async def test_unknown_cost_when_paid_response_lacks_completion_usage(
     )
     monkeypatch.setenv("ASSESSMENT_INFERENCE_TOKEN", "x" * 32)
     outcomes: list[Any] = [
-        _google("{}", {"promptTokenCount": 10}),
+        _openai("{}", {"prompt_tokens": 10}),
         InferenceRejected("inference_busy"),
         JobError("provider_timeout"),
     ]
@@ -333,12 +343,11 @@ async def test_successful_call_records_usage_and_cost(
     monkeypatch.setenv("ASSESSMENT_INFERENCE_TOKEN", "x" * 32)
 
     async def fake_run_inference(*args: Any, **kwargs: Any) -> Any:
-        return _google(
+        return _openai(
             '{"score":1}',
             {
-                "promptTokenCount": 1000,
-                "candidatesTokenCount": 500,
-                "thoughtsTokenCount": 0,
+                "prompt_tokens": 1000,
+                "completion_tokens": 500,
             },
         )
 
