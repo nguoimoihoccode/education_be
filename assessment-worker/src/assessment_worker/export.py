@@ -29,11 +29,15 @@ XLSX_MIME = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 )
 
-# DejaVu lives in a different directory on Debian and Alpine; an image that
-# serves Vietnamese reports embeds its own copy of it.
+# DejaVu lives in a different directory on Debian, Alpine and Fedora; an image
+# that serves Vietnamese reports embeds its own copy of it. Debian/Ubuntu
+# package ``fonts-dejavu-core`` installs under ``truetype/dejavu`` (BUG-QT-10).
 DEFAULT_FONT_CANDIDATES = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/ttf-dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
 )
 
 FONT_NAME = "AssessmentSans"

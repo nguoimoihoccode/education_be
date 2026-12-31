@@ -82,6 +82,21 @@ def test_falls_back_to_the_configured_font_path(monkeypatch):
     assert resolve_font_path() == BUNDLED_FONT
 
 
+def test_finds_dejavu_in_the_debian_bookworm_font_directory(monkeypatch):
+    """fonts-dejavu-core installs under /usr/share/fonts/truetype/dejavu in
+    the worker image (BUG-QT-10)."""
+    from assessment_worker.export import DEFAULT_FONT_CANDIDATES
+
+    debian = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    assert debian in DEFAULT_FONT_CANDIDATES
+    monkeypatch.delenv("ASSESSMENT_PDF_FONT_PATH", raising=False)
+    monkeypatch.setattr(
+        "assessment_worker.export.os.path.exists",
+        lambda path: path == debian,
+    )
+    assert resolve_font_path() == debian
+
+
 def test_renders_a_pdf_with_a_real_true_type_face():
     snapshot = {
         **SNAPSHOT,
