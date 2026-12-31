@@ -170,15 +170,30 @@ class _FakeConnection:
     """Dispatches on SQL text so a mis-mapped query fails loudly."""
 
     def __init__(
-        self, updates: list[dict[str, Any]], pilot_state: str | None = "active"
+        self,
+        updates: list[dict[str, Any]],
+        pilot_state: str | None = "active",
+        daily_total: int = 0,
+        scope_calls: int = 0,
+        scope_total: int = 0,
+        cached_key: str | None = None,
     ) -> None:
         self.updates = updates
         self.call_id = 0
         self.pilot_state = pilot_state
+        self.daily_total = daily_total
+        self.scope_calls = scope_calls
+        self.scope_total = scope_total
+        self.cached_key = cached_key
+        self.inserted: list[tuple[Any, ...]] = []
 
     async def fetchrow(self, sql: str, *args: Any) -> Any:
         if "response_object_key" in sql:
-            return None
+            return (
+                None
+                if self.cached_key is None
+                else {"response_object_key": self.cached_key}
+            )
         if "FOR UPDATE" in sql:
             return {
                 "lease_token": "lease",
@@ -188,9 +203,9 @@ class _FakeConnection:
                 ),
             }
         if "AT TIME ZONE" in sql:
-            return {"total": 0}
+            return {"total": self.daily_total}
         if "p.state <> 'not_sent'" in sql:
-            return {"calls": 0, "total": 0}
+            return {"calls": self.scope_calls, "total": self.scope_total}
         raise AssertionError(sql)
 
     async def fetchval(self, sql: str, *args: Any) -> Any:
@@ -215,6 +230,7 @@ class _FakeConnection:
     async def fetch(self, sql: str, *args: Any) -> Any:
         assert "INSERT INTO school_assessment_provider_calls" in sql
         self.call_id += 1
+        self.inserted.append(args)
         return [{"id": f"call-{self.call_id}"}]
 
     def transaction(self) -> _NullTransaction:
@@ -389,3 +405,218 @@ async def test_paused_or_closed_scope_reserves_nothing_and_calls_no_model(
         await models.json(JOB, "text_grader", "", {})
     assert connection.call_id == 0
     assert retry_decision(code, 1).state == "paused"
+
+
+# --- BUG-QT-11: local (LiteLLM) calls share the admission/record path --------
+
+
+def _set_inference_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(
+        "ASSESSMENT_INFERENCE_URL", "http://assessment-inference:8000"
+    )
+    monkeypatch.setenv("ASSESSMENT_INFERENCE_TOKEN", "x" * 32)
+
+
+@pytest.mark.asyncio
+async def test_local_mode_reserves_records_and_stores_the_provider_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_inference_env(monkeypatch)
+
+    async def fake_local(*args: Any, **kwargs: Any) -> Any:
+        return _openai(
+            '{"score":1}',
+            {"prompt_tokens": 1000, "completion_tokens": 500},
+        )
+
+    monkeypatch.setattr(
+        provider_module, "run_local_inference_response", fake_local
+    )
+    connection = _FakeConnection([])
+    storage = _FakeStorage()
+    models = AssessmentModels(
+        _FakePool(connection), storage, CFG  # type: ignore[arg-type]
+    )
+
+    assert await models.json(JOB, "text_grader", "", {}) == {"score": 1}
+    inserted = connection.inserted[0]
+    # The provider_calls row is reserved before the model call, priced by the
+    # routing profile (provider, model, purpose, state, reservation).
+    assert inserted[4] == "google"
+    assert inserted[5] == "gemini-2.5-flash"
+    assert inserted[6] == "text_grader"
+    assert inserted[8] == "reserved"
+    assert inserted[9] == 4098
+    update = connection.updates[-1]
+    assert update["state"] == "succeeded"
+    # 1000 input + 500 output tokens at 1 micro per token.
+    assert update["actual_cost_micros"] == 1500
+    assert update["input_usage"] == {"tokens": 1000}
+    assert update["output_usage"] == {"tokens": 500}
+    key = storage.objects[-1][0]
+    assert key == "assessment/school/assessment/provider/call-1.json"
+    assert json.loads(storage.objects[-1][1])["output"] == {"score": 1}
+
+
+@pytest.mark.asyncio
+async def test_local_mode_respects_the_daily_budget_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_inference_env(monkeypatch)
+
+    async def fake_local(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("a local model was called past the daily budget")
+
+    monkeypatch.setattr(
+        provider_module, "run_local_inference_response", fake_local
+    )
+    connection = _FakeConnection([], daily_total=1000000)
+    models = AssessmentModels(
+        _FakePool(connection), _FakeStorage(), CFG  # type: ignore[arg-type]
+    )
+    with pytest.raises(JobError, match="daily_budget_exceeded"):
+        await models.json(JOB, "text_grader", "", {})
+    assert connection.call_id == 0
+    assert connection.updates == []
+    assert retry_decision("daily_budget_exceeded", 1).state == "paused"
+
+
+@pytest.mark.asyncio
+async def test_local_mode_respects_the_submission_budget_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_inference_env(monkeypatch)
+
+    async def fake_local(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("a local model was called past the submission cap")
+
+    monkeypatch.setattr(
+        provider_module, "run_local_inference_response", fake_local
+    )
+    connection = _FakeConnection([], scope_total=999999)
+    models = AssessmentModels(
+        _FakePool(connection), _FakeStorage(), CFG  # type: ignore[arg-type]
+    )
+    with pytest.raises(JobError, match="submission_budget_exceeded"):
+        await models.json(JOB, "text_grader", "", {})
+    assert connection.call_id == 0
+
+
+@pytest.mark.asyncio
+async def test_local_mode_reservation_bounds_the_sent_prompt_not_the_context_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The production snapshot's per-submission cap is below what reserving
+    the whole 32k context window costs; a real local call must still fit."""
+    _set_inference_env(monkeypatch)
+
+    async def fake_local(*args: Any, **kwargs: Any) -> Any:
+        return _openai(
+            '{"ok":true}', {"prompt_tokens": 100, "completion_tokens": 20}
+        )
+
+    monkeypatch.setattr(
+        provider_module, "run_local_inference_response", fake_local
+    )
+    profile = {
+        **CFG["profiles"]["test-google"],
+        "maxInputTokens": 32768,
+        "maxOutputTokens": 4096,
+        "pricing": {
+            "validThroughDate": "2099-01-01",
+            "inputMicrosPerMillion": 300000,
+            "outputMicrosPerMillion": 2500000,
+        },
+    }
+    cfg = {
+        **CFG,
+        "profiles": {"test-google": profile},
+        "policy": {
+            **CFG["policy"],
+            "maxCostMicrosPerSubmissionRevision": 15000,
+        },
+    }
+    connection = _FakeConnection([])
+    models = AssessmentModels(
+        _FakePool(connection), _FakeStorage(), cfg  # type: ignore[arg-type]
+    )
+    assert await models.json(JOB, "text_grader", "", {}) == {"ok": True}
+    # 2 prompt bytes * 0.3 + 4096 output tokens * 2.5 -> 10241 micros; a
+    # 32768-token input reservation would cost 20071 and trip the 15000 cap.
+    assert connection.inserted[0][9] == 10241
+    assert connection.updates[-1]["actual_cost_micros"] == 80
+
+
+@pytest.mark.asyncio
+async def test_local_mode_invalid_output_keeps_the_local_error_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_inference_env(monkeypatch)
+
+    async def fake_local(*args: Any, **kwargs: Any) -> Any:
+        return {
+            "choices": [
+                {"finish_reason": "length", "message": {"content": "{}"}}
+            ]
+        }
+
+    monkeypatch.setattr(
+        provider_module, "run_local_inference_response", fake_local
+    )
+    connection = _FakeConnection([])
+    models = AssessmentModels(
+        _FakePool(connection), _FakeStorage(), CFG  # type: ignore[arg-type]
+    )
+    with pytest.raises(JobError, match="local_model_output_invalid"):
+        await models.json(JOB, "text_grader", "", {})
+    assert connection.updates[-1]["state"] == "unknown"
+    assert "actual_cost_micros" not in connection.updates[-1]
+
+
+@pytest.mark.asyncio
+async def test_local_mode_reuses_a_cached_successful_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_inference_env(monkeypatch)
+
+    async def fake_local(*args: Any, **kwargs: Any) -> Any:
+        return _openai('{"ok":true}', {"prompt_tokens": 1, "completion_tokens": 1})
+
+    monkeypatch.setattr(
+        provider_module, "run_local_inference_response", fake_local
+    )
+    connection = _FakeConnection([])
+    storage = _FakeStorage()
+    models = AssessmentModels(
+        _FakePool(connection), storage, CFG  # type: ignore[arg-type]
+    )
+    assert await models.json(JOB, "text_grader", "", {}) == {"ok": True}
+    connection.cached_key = storage.objects[-1][0]
+
+    async def no_call(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("a cached local call must not reach the model")
+
+    monkeypatch.setattr(
+        provider_module, "run_local_inference_response", no_call
+    )
+    assert await models.json(JOB, "text_grader", "", {}) == {"ok": True}
+    assert connection.call_id == 1
+
+
+def test_local_profile_maps_layout_screening_to_the_image_reader_agent() -> None:
+    from assessment_worker.provider import local_profile
+
+    cfg = {
+        **CFG,
+        "agents": {
+            **CFG["agents"],
+            "image_reader": {
+                "mode": "model",
+                "primaryProfileId": "test-google",
+            },
+        },
+    }
+    assert (
+        local_profile(cfg, "privacy_layout", True)
+        is cfg["profiles"]["test-google"]
+    )

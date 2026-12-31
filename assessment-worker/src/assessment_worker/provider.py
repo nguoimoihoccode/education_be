@@ -29,7 +29,7 @@ from .inference import (
     InferenceRejected,
     inference_config,
     run_inference,
-    run_local_inference,
+    run_local_inference_response,
 )
 from .pilot import assert_pilot_active
 from .routing import SAFE_INTEGER, reserve_cost_micros, select_profile
@@ -127,6 +127,45 @@ def parse_provider_response(
     }
 
 
+# Roles only the local (LiteLLM) path calls that have no agent entry of their
+# own in the routing snapshot; they borrow the profile of the agent they guard.
+_LOCAL_ROLE_AGENTS = {"privacy_layout": "image_reader"}
+
+
+def local_profile(
+    cfg: Mapping[str, Any], role: str, vision: bool
+) -> dict[str, Any]:
+    """Routing profile that prices and reserves a local (LiteLLM) call."""
+    _, profile = select_profile(cfg, _LOCAL_ROLE_AGENTS.get(role, role), vision)
+    return profile
+
+
+def local_reservation_micros(
+    profile: Mapping[str, Any], estimated_input: int
+) -> int:
+    """Upper bound for a local call: the prompt actually sent plus the
+    profile's output cap.
+
+    Reserving the profile's whole context window (``maxInputTokens``) would
+    reject valid local calls on the production routing snapshot, whose
+    per-submission cap is smaller than that window costs.
+    """
+    return reserve_cost_micros(
+        min(estimated_input, profile["maxInputTokens"]),
+        profile["maxOutputTokens"],
+        profile["pricing"]["inputMicrosPerMillion"],
+        profile["pricing"]["outputMicrosPerMillion"],
+    )
+
+
+def parse_local_response(raw: Any) -> dict[str, Any]:
+    """Parse a local (LiteLLM) envelope; failures keep the local error code."""
+    try:
+        return parse_provider_response({}, raw)
+    except JobError:
+        raise JobError("local_model_output_invalid") from None
+
+
 class AssessmentModels:
     def __init__(
         self,
@@ -148,9 +187,11 @@ class AssessmentModels:
         input: Any,
         images: Sequence[Mapping[str, Any]] = (),
     ) -> Any:
-        if self.mode == "local":
-            return await run_local_inference(instruction, input, images)
-        _, profile = select_profile(self.cfg, role, len(images) > 0)
+        local = self.mode == "local"
+        if local:
+            profile = local_profile(self.cfg, role, len(images) > 0)
+        else:
+            _, profile = select_profile(self.cfg, role, len(images) > 0)
         config: InferenceConfig = inference_config()
         # Conservative text bound (bytes >= tokens) plus an image allowance;
         # split page jobs rather than silently truncating.
@@ -181,21 +222,31 @@ class AssessmentModels:
                 prior["response_object_key"], 2 * 1024 * 1024
             )
             return json.loads(payload.decode("utf-8"))["output"]
-        reservation = reserve_cost_micros(
-            profile["maxInputTokens"],
-            profile["maxOutputTokens"],
-            profile["pricing"]["inputMicrosPerMillion"],
-            profile["pricing"]["outputMicrosPerMillion"],
+        reservation = (
+            local_reservation_micros(profile, estimated_input)
+            if local
+            else reserve_cost_micros(
+                profile["maxInputTokens"],
+                profile["maxOutputTokens"],
+                profile["pricing"]["inputMicrosPerMillion"],
+                profile["pricing"]["outputMicrosPerMillion"],
+            )
         )
         call_id = await self._reserve(
             job, role, profile, profile_hash, request_hash, reservation
         )
         start = time.monotonic()
         try:
-            raw = await run_inference(
-                config, profile, instruction, input, images
-            )
-            result = parse_provider_response(profile, raw)
+            if local:
+                raw = await run_local_inference_response(
+                    instruction, input, images
+                )
+                result = parse_local_response(raw)
+            else:
+                raw = await run_inference(
+                    config, profile, instruction, input, images
+                )
+                result = parse_provider_response(profile, raw)
             response_key = (
                 f"assessment/{job['school_id']}/{job['assessment_id']}"
                 f"/provider/{call_id}.json"

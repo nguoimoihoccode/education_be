@@ -201,11 +201,17 @@ async def import_official_exam(
     return result
 
 
-async def run_local_inference(
+async def run_local_inference_response(
     instruction: str,
     input: Any,
     images: Sequence[Mapping[str, Any]] = (),
-) -> Any:
+) -> dict[str, Any]:
+    """POST ``/v1/generate-local`` and return the OpenAI chat envelope.
+
+    Same request as :func:`run_local_inference`; callers that account for the
+    call parse the envelope with ``parse_provider_response`` so local and
+    routed calls share the reservation, usage and response-storage path.
+    """
     text = await _post(
         inference_config(),
         "/v1/generate-local",
@@ -219,6 +225,20 @@ async def run_local_inference(
     )
     try:
         decoded = json.loads(text)
+    except ValueError:
+        raise JobError("local_model_output_invalid") from None
+    if not isinstance(decoded, dict):
+        raise JobError("local_model_output_invalid")
+    return decoded
+
+
+async def run_local_inference(
+    instruction: str,
+    input: Any,
+    images: Sequence[Mapping[str, Any]] = (),
+) -> Any:
+    decoded = await run_local_inference_response(instruction, input, images)
+    try:
         choice = decoded["choices"][0]
         message = choice["message"]
         if (
