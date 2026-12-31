@@ -1,0 +1,16 @@
+{
+  "criteria": [
+    {
+      "id": "c1",
+      "earnedUnits": 500,
+      "reason": "Liên hệ a@example.com để biết thêm.",
+      "confidence": "high"
+    },
+    {
+      "id": "c2",
+      "earnedUnits": 250,
+      "reason": "Nêu được một phần đặc điểm.",
+      "confidence": "medium"
+    }
+  ]
+}

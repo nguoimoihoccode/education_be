@@ -1,0 +1,14 @@
+{
+  "criteria": [
+    {
+      "id": "c1",
+      "earnedUnits": 300,
+      "reason": "Điểm không nằm trong danh sách cho phép."
+    },
+    {
+      "id": "c2",
+      "earnedUnits": 500,
+      "reason": "Đúng đặc điểm."
+    }
+  ]
+}

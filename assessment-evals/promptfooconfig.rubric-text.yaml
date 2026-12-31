@@ -1,0 +1,15 @@
+# Assessment rubric-text contract eval (text only, external grading gateway).
+# Prompt = INSTRUCTION verbatim from assessment-inference/external_grading.py.
+description: "Assessment rubric-text contract eval (synthetic fixtures)"
+prompts:
+  - file://prompts/rubric_text.json
+providers:
+  - id: openai:chat:assessment-text
+    config:
+      apiKeyEnvar: LITELLM_API_KEY
+      max_tokens: 2048
+      temperature: 0
+      response_format:
+        type: json_object
+tests:
+  - file://tests/rubric-text.yaml

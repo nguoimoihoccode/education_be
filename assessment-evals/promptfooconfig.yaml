@@ -1,0 +1,22 @@
+# Assessment page-reader contract eval (vision).
+#
+# Synthetic images only (fixtures/make_fixtures.py); no real student data.
+# Prompt = READER_INSTRUCTION verbatim from assessment-worker/extraction.py;
+# assertions run the worker's own validate_page_read().
+#
+# Run from this directory:
+#   OPENAI_BASE_URL=http://127.0.0.1:4000/v1 LITELLM_API_KEY=... \
+#     npx promptfoo@0.118.0 eval -c promptfooconfig.yaml
+description: "Assessment page-reader contract eval (synthetic fixtures)"
+prompts:
+  - file://prompts/page_reader.json
+providers:
+  - id: openai:chat:assessment-vision
+    config:
+      apiKeyEnvar: LITELLM_API_KEY
+      max_tokens: 8192
+      temperature: 0
+      response_format:
+        type: json_object
+tests:
+  - file://tests/page-reader.yaml

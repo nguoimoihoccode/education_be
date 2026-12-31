@@ -1,0 +1,17 @@
+# Assessment rubric/drawing grader contract eval (text only).
+# Validates outputs against docs/assessment/contracts/grading-output.schema.json.
+# The prompt in prompts/grading_output.json is an eval-only contract prompt; the
+# worker does not call a model for rubric_drawing yet (it flags drawing_review_required).
+description: "Assessment grading-output contract eval (synthetic fixtures)"
+prompts:
+  - file://prompts/grading_output.json
+providers:
+  - id: openai:chat:assessment-text
+    config:
+      apiKeyEnvar: LITELLM_API_KEY
+      max_tokens: 2048
+      temperature: 0
+      response_format:
+        type: json_object
+tests:
+  - file://tests/grading-output.yaml

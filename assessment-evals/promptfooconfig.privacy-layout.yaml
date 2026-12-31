@@ -1,0 +1,15 @@
+# Assessment privacy-layout contract eval (vision).
+# Prompt = LAYOUT_INSTRUCTION verbatim from assessment-worker/private_layout.py.
+description: "Assessment privacy-layout contract eval (synthetic fixtures)"
+prompts:
+  - file://prompts/privacy_layout.json
+providers:
+  - id: openai:chat:assessment-vision
+    config:
+      apiKeyEnvar: LITELLM_API_KEY
+      max_tokens: 4096
+      temperature: 0
+      response_format:
+        type: json_object
+tests:
+  - file://tests/privacy-layout.yaml

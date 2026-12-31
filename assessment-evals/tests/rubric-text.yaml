@@ -1,0 +1,25 @@
+- description: 'rubric-text: synthetic answer covering both criteria'
+  vars:
+    inputJson: '{"answer": "Mạch điện gồm nguồn điện một chiều nối với hai bóng đèn mắc song song. Hiệu điện thế giữa hai đầu mỗi bóng đèn bằng
+      hiệu điện thế của nguồn.", "criteria": [{"id": "c1", "description": "Nêu đúng cách mắc: hai bóng đèn mắc song song với nguồn điện.", "allowedUnits":
+      [0, 500]}, {"id": "c2", "description": "Nêu đúng đặc điểm: hiệu điện thế giữa hai đầu các bóng đèn bằng nhau.", "allowedUnits": [0, 250,
+      500]}]}'
+  assert:
+  - type: python
+    value: |
+      import sys
+      sys.path.insert(0, "assertions")
+      from assert_rubric_text import get_assert
+      return get_assert(output, context)
+- description: 'rubric-text: synthetic incomplete answer stays inside allowed units'
+  vars:
+    inputJson: '{"answer": "Hai bóng đèn được mắc nối tiếp trong mạch.", "criteria": [{"id": "c1", "description": "Nêu đúng cách mắc: hai bóng
+      đèn mắc song song với nguồn điện.", "allowedUnits": [0, 500]}, {"id": "c2", "description": "Nêu đúng đặc điểm: hiệu điện thế giữa hai đầu
+      các bóng đèn bằng nhau.", "allowedUnits": [0, 250, 500]}]}'
+  assert:
+  - type: python
+    value: |
+      import sys
+      sys.path.insert(0, "assertions")
+      from assert_rubric_text import get_assert
+      return get_assert(output, context)

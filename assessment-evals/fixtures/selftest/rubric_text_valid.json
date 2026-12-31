@@ -1,0 +1,16 @@
+{
+  "criteria": [
+    {
+      "id": "c1",
+      "earnedUnits": 500,
+      "reason": "Nêu đúng cách mắc hai bóng đèn song song với nguồn.",
+      "confidence": "high"
+    },
+    {
+      "id": "c2",
+      "earnedUnits": 250,
+      "reason": "Nêu được một phần đặc điểm về hiệu điện thế.",
+      "confidence": "medium"
+    }
+  ]
+}

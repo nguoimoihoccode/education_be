@@ -1,0 +1,18 @@
+- description: 'privacy-layout: synthetic sheet with identity fields and a background sheet'
+  vars:
+    inputJson: '{}'
+    image: file://fixtures/page-privacy-layout.png
+    expect: '{"safeToRead": true, "minRedactions": 1, "forbiddenText": ["NGUYEN VAN A", "000123"]}'
+  assert:
+  - type: python
+    value: |
+      import sys
+      sys.path.insert(0, "assertions")
+      from assert_privacy_layout import get_assert
+      return get_assert(output, context)
+  - type: python
+    value: |
+      import sys
+      sys.path.insert(0, "assertions")
+      from assert_expectations import get_assert
+      return get_assert(output, context)

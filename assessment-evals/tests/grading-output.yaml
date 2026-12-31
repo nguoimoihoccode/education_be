@@ -1,0 +1,19 @@
+- description: 'grading-output: synthetic drawing rubric keeps ungraded criteria null'
+  vars:
+    inputJson: '{"examVersionId": "22222222-2222-4222-8222-222222222222", "submissionId": "33333333-3333-4333-8333-333333333333", "inputRevision":
+      3, "question": {"questionKey": "II.3", "text": "Vẽ sơ đồ lắp đặt mạch điện gồm một cầu chì, một ổ cắm và một công tắc điều khiển một bóng
+      đèn.", "kind": "rubric_drawing", "maxUnits": 1000}, "rubric": {"II.3": {"maxUnits": 1000, "criteria": [{"id": "views", "description": "Vẽ
+      đúng các ký hiệu: cầu chì, ổ cắm, công tắc, bóng đèn.", "maxUnits": 500, "allowedUnits": [0, 250, 500]}, {"id": "geometry", "description":
+      "Các ký hiệu nối thành mạch kín, đúng vị trí trên sơ đồ.", "maxUnits": 250, "allowedUnits": [0, 125, 250]}, {"id": "placement", "description":
+      "Cầu chì đặt trên dây pha trước thiết bị tiêu thụ.", "maxUnits": 125, "allowedUnits": [0, 125]}, {"id": "dimensions", "description": "Ghi
+      chú đúng các đại lượng định mức ghi trên sơ đồ nếu đề yêu cầu.", "maxUnits": 125, "allowedUnits": [0, 125]}]}}, "evidenceRegionIds": ["synthetic.drawing"],
+      "evidence": [{"regionKey": "synthetic.drawing", "role": "student_drawing", "text": "Hình vẽ sơ đồ mạch điện tổng hợp: ký hiệu cầu chì, ổ
+      cắm, công tắc và bóng đèn nối thành mạch kín; không có ghi chú kích thước hay đại lượng định mức."}]}'
+    expect: '{"requireNullCriteria": {"II.3": ["dimensions"]}}'
+  assert:
+  - type: python
+    value: |
+      import sys
+      sys.path.insert(0, "assertions")
+      from assert_grading_output import get_assert
+      return get_assert(output, context)

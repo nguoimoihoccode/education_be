@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "examVersionId": "22222222-2222-4222-8222-222222222222",
+  "submissionId": "33333333-3333-4333-8333-333333333333",
+  "inputRevision": 3,
+  "results": [
+    {
+      "questionKey": "II.3",
+      "criterionGrades": [
+        {
+          "criterionId": "views",
+          "pointsUnits": 500,
+          "reason": "Vẽ đủ các ký hiệu theo yêu cầu.",
+          "evidenceRegionIds": [
+            "synthetic.drawing"
+          ]
+        },
+        {
+          "criterionId": "geometry",
+          "pointsUnits": 250,
+          "reason": "Các ký hiệu nối thành mạch kín.",
+          "evidenceRegionIds": [
+            "synthetic.drawing"
+          ]
+        },
+        {
+          "criterionId": "placement",
+          "pointsUnits": 0,
+          "reason": "Cầu chì chưa đặt đúng vị trí trên dây pha.",
+          "evidenceRegionIds": [
+            "synthetic.drawing"
+          ]
+        },
+        {
+          "criterionId": "dimensions",
+          "pointsUnits": null,
+          "reason": "Không có ghi chú kích thước trong bằng chứng.",
+          "evidenceRegionIds": [
+            "synthetic.drawing"
+          ]
+        }
+      ],
+      "blockingCodes": [
+        "insufficient_evidence"
+      ]
+    }
+  ]
+}
