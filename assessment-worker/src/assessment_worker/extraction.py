@@ -119,7 +119,11 @@ def normalize_reader_output(value: Any) -> Any:
       them with ``reader_schema_invalid`` (BUG-QT-04);
     * a region whose ``questionKey`` is null (the model writes null when no
       question is identifiable, though the optional schema field is a string)
-      has the key dropped (BUG-QT-07).
+      has the key dropped (BUG-QT-07);
+    * a region whose ``content`` is null (the model writes null for background
+      and printed-question regions, though the schema field is an object) gets
+      an empty object; persistence already reads a missing content as ``{}``
+      (BUG-QT-15).
     """
     if not isinstance(value, dict):
         return value
@@ -135,6 +139,8 @@ def normalize_reader_output(value: Any) -> Any:
                 updated = dict(region)
                 if "questionKey" in updated and updated["questionKey"] is None:
                     updated.pop("questionKey")
+                if "content" in updated and updated["content"] is None:
+                    updated["content"] = {}
                 shape = normalize_polygon(updated.get("polygon"))
                 if shape is not None:
                     updated["polygon"] = shape

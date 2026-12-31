@@ -168,3 +168,24 @@ def test_accepts_the_real_reader_payload_with_a_null_question_key_region():
         region.get("questionKey") is None or isinstance(region.get("questionKey"), str)
         for region in result["regions"]
     )
+
+
+def test_normalizes_a_null_region_content_to_an_empty_object():
+    """BUG-QT-15: the reader returns ``content: null`` on some regions
+    (background and printed exam_question); the schema requires an object and
+    the downstream persistence already treats a missing content as ``{}``."""
+    payload = page()
+    payload["regions"] = [
+        {**payload["regions"][0], "content": None},
+        {
+            "regionKey": "r2",
+            "role": "exam_question",
+            "questionKey": "I.2",
+            "polygon": [[0.5, 0.5], [0.8, 0.5], [0.8, 0.8]],
+            "text": "Câu 2",
+            "content": None,
+            "observationState": "readable",
+        },
+    ]
+    result = validate_page_read(payload)
+    assert [region["content"] for region in result["regions"]] == [{}, {}]
