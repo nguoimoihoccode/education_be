@@ -164,6 +164,10 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # Model calls go through LiteLLM's in-process Router (assessment-inference
+  # and assessment-external-grading). The ~773 MB proxy container does not fit
+  # this VPS; provider keys, aliases and fallbacks stay in
+  # assessment-config/litellm.yaml + .env.assessment-litellm, mounted read-only.
   assessment-inference:
     build:
       context: ./assessment-inference
@@ -173,8 +177,15 @@ services:
     env_file:
       - path: ${ASSESSMENT_INFERENCE_ENV_FILE:-./.env.assessment-inference}
         required: false
+      # Upstream model/key env referenced by litellm.yaml (os.environ/...).
+      - path: ${ASSESSMENT_LITELLM_ENV_FILE:-./.env.assessment-litellm}
+        required: false
     environment:
       ASSESSMENT_INFERENCE_MODE: local
+      # Never fetch the LiteLLM model cost map over the network.
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+    volumes:
+      - ${ASSESSMENT_CONFIG_DIR:-./assessment-config}:/app/assessment-config:ro
     read_only: true
     mem_limit: 512m
     cpus: "0.50"
@@ -191,7 +202,7 @@ services:
       retries: 3
     networks:
       - assessment-inference-net
-      # Outbound HTTPS for the explicit ASSESSMENT_MODEL_PROVIDER switch only.
+      # Outbound HTTPS for the LiteLLM upstream only.
       - assessment-inference-egress
     logging:
       driver: json-file
@@ -209,8 +220,15 @@ services:
     env_file:
       - path: ${ASSESSMENT_EXTERNAL_GRADING_ENV_FILE:-./.env.assessment-external-grading}
         required: false
+      - path: ${ASSESSMENT_LITELLM_ENV_FILE:-./.env.assessment-litellm}
+        required: false
+    environment:
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+    volumes:
+      - ${ASSESSMENT_CONFIG_DIR:-./assessment-config}:/app/assessment-config:ro
     read_only: true
-    mem_limit: 256m
+    # ~198 MB RSS after a real call with the in-process LiteLLM Router.
+    mem_limit: 320m
     cpus: "0.50"
     pids_limit: 64
     init: true
@@ -225,6 +243,7 @@ services:
       retries: 3
     networks:
       - assessment-external-grading-net
+      # Outbound HTTPS for the LiteLLM upstream only.
       - assessment-external-egress-net
     logging:
       driver: json-file

@@ -1,0 +1,77 @@
+# LiteLLM model config for the assessment pipeline (in-process Router).
+#
+# Copy to assessment-config/litellm.yaml on the VPS (same directory as
+# routing.json). Loaded read-only by assessment-inference and
+# assessment-external-grading. Secrets stay in .env.assessment-litellm; every
+# value below is an os.environ/... reference resolved before Router sees it.
+# Model aliases are the contract the sidecar uses:
+#   assessment-vision  - /v1/generate-local (page reads, layout, grading)
+#   assessment-text    - external text-only grading gateway
+# Routing-mode profile model ids (routing.json) are forwarded verbatim by
+# /v1/generate, so add a model_name entry for each profile model you enable.
+
+model_list:
+  - model_name: assessment-vision
+    litellm_params:
+      # Full LiteLLM provider/model id, e.g. anthropic/deepseek-v4.1-flash for
+      # the Anthropic-compatible opencode-api proxy, or gemini/gemini-2.5-flash.
+      model: os.environ/ASSESSMENT_LITELLM_UPSTREAM_MODEL
+      api_base: os.environ/ASSESSMENT_LITELLM_UPSTREAM_URL
+      api_key: os.environ/ASSESSMENT_LITELLM_UPSTREAM_KEY
+      extra_headers:
+        # opencode-api sits behind Cloudflare, which rejects Python default
+        # user agents with error 1010.
+        User-Agent: Mozilla/5.0
+  - model_name: assessment-text
+    litellm_params:
+      model: os.environ/ASSESSMENT_LITELLM_UPSTREAM_MODEL
+      api_base: os.environ/ASSESSMENT_LITELLM_UPSTREAM_URL
+      api_key: os.environ/ASSESSMENT_LITELLM_UPSTREAM_KEY
+      extra_headers:
+        User-Agent: Mozilla/5.0
+  # Optional Google Gemini upstreams (uncomment after adding GEMINI_API_KEY to
+  # .env.assessment-litellm and the matching model_name to routing profiles):
+  # - model_name: gemini-2.5-flash
+  #   litellm_params:
+  #     model: gemini/gemini-2.5-flash
+  #     api_key: os.environ/GEMINI_API_KEY
+  # - model_name: gemini-2.5-flash-lite
+  #   litellm_params:
+  #     model: gemini/gemini-2.5-flash-lite
+  #     api_key: os.environ/GEMINI_API_KEY
+  # - model_name: gemini-3.5-flash-lite
+  #   litellm_params:
+  #     model: gemini/gemini-3.5-flash-lite
+  #     api_key: os.environ/GEMINI_API_KEY
+  # - model_name: gemini-3.8-flash
+  #   litellm_params:
+  #     model: gemini/gemini-3.8-flash
+  #     api_key: os.environ/GEMINI_API_KEY
+  # Routing-mode DeepSeek profile ids; map them to the same upstream model.
+  # - model_name: deepseek-flash
+  #   litellm_params:
+  #     model: os.environ/ASSESSMENT_LITELLM_UPSTREAM_MODEL
+  #     api_base: os.environ/ASSESSMENT_LITELLM_UPSTREAM_URL
+  #     api_key: os.environ/ASSESSMENT_LITELLM_UPSTREAM_KEY
+  # - model_name: deepseek-v4-pro
+  #   litellm_params:
+  #     model: os.environ/ASSESSMENT_LITELLM_UPSTREAM_MODEL
+  #     api_base: os.environ/ASSESSMENT_LITELLM_UPSTREAM_URL
+  #     api_key: os.environ/ASSESSMENT_LITELLM_UPSTREAM_KEY
+
+litellm_settings:
+  drop_params: true
+  num_retries: 1
+  request_timeout: 85
+  # Trace every assessment model call without self-hosting Langfuse on the VPS:
+  # add LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY / LANGFUSE_HOST to
+  # .env.assessment-litellm and uncomment the two lines below.
+  # Keep turn_off_message_logging: true so traces carry metadata (model,
+  # latency, tokens, cost) only and never prompts or page images.
+  # success_callback: ["langfuse"]
+  # turn_off_message_logging: true
+
+# Optional cross-alias fallback, e.g.:
+# router_settings:
+#   fallbacks:
+#     - assessment-vision: ["assessment-text"]

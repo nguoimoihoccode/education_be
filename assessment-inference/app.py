@@ -1,24 +1,48 @@
-"""Internal, stateless AI inference for the assessment worker."""
+"""Internal, stateless AI inference for the assessment worker.
+
+Every model call goes through LiteLLM (in-process ``Router``) configured by
+``assessment-config/litellm.yaml``: model aliases, provider dialects, API keys
+and fallbacks live in that config and its env file, not in this service. The
+worker only ever sees the OpenAI chat shape it already parses.
+
+LiteLLM is imported lazily inside the generation path: ``/healthz``,
+``/v1/import-exam`` and process boot do not pay its ~230 MB import.
+"""
 
 import asyncio
+import hashlib
 import json
 import os
 import re
-from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
 from hmac import compare_digest
 from typing import Annotated, Literal
 
 from exam_import import DOCX_LIMIT, ExamImportError, parse_exam
 
-import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 REQUEST_LIMIT = 24 * 1024 * 1024
 RESPONSE_LIMIT = 2 * 1024 * 1024
+DEFAULT_CONFIG_PATH = "/app/assessment-config/litellm.yaml"
+FENCE = re.compile(r"^```(?:json)?\s*|\s*```$")
 Provider = Literal["google", "deepseek"]
 CredentialRef = Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9_]*$")]
+MODEL_ALIAS = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$")
+
+_litellm_module = None
+
+
+def litellm_module():
+    """Import LiteLLM lazily: only model calls pay its import cost."""
+    global _litellm_module
+    if _litellm_module is None:
+        import litellm as module
+
+        module.suppress_debug_info = True
+        _litellm_module = module
+    return _litellm_module
 
 
 class InternalPayload(BaseModel):
@@ -52,196 +76,9 @@ class LocalGenerate(InternalPayload):
     images: Annotated[list[Image], Field(max_length=2)]
 
 
-def local_model_config():
-    try:
-        url = urlsplit(os.environ.get("ASSESSMENT_LOCAL_MODEL_URL", ""))
-        port = url.port
-    except ValueError:
-        raise HTTPException(503, "local_model_unavailable") from None
-    model = os.environ.get("ASSESSMENT_LOCAL_MODEL_NAME", "")
-    # Network policy restricts the runtime further. The application accepts only
-    # a Compose service alias or loopback and never a caller-supplied destination.
-    if (
-        url.scheme != "http" or url.hostname not in {"assessment-local-model", "127.0.0.1"}
-        or not port or url.username or url.password or url.query or url.fragment
-        or url.path not in {"", "/"}
-        or not re.fullmatch(r"[a-zA-Z0-9._:/-]{1,160}", model)
-    ):
-        raise HTTPException(503, "local_model_unavailable")
-    return f"http://{url.hostname}:{port}/v1/chat/completions", model
-
-
-def model_provider_config():
-    """Single switch for every assessment model call: local | google/gemini | deepseek."""
-    provider = (os.environ.get("ASSESSMENT_MODEL_PROVIDER") or "local").strip().lower()
-    if provider == "gemini":
-        provider = "google"
-    if provider == "local":
-        return "local", {}
-    if provider == "google":
-        model = os.environ.get("ASSESSMENT_GOOGLE_MODEL", "")
-        key = os.environ.get("ASSESSMENT_GOOGLE_API_KEY", "")
-        dialect = "google_generate_content"
-    elif provider == "deepseek":
-        model = os.environ.get("ASSESSMENT_DEEPSEEK_MODEL", "")
-        key = os.environ.get("ASSESSMENT_DEEPSEEK_API_KEY", "")
-        dialect = "openai_chat_completions"
-        protocol = (
-            os.environ.get("ASSESSMENT_DEEPSEEK_PROTOCOL") or "openai"
-        ).strip().lower()
-        if protocol not in ("openai", "anthropic"):
-            raise HTTPException(503, "model_provider_invalid")
-        raw_base = (
-            os.environ.get("ASSESSMENT_DEEPSEEK_BASE_URL")
-            or "https://api.deepseek.com"
-        ).strip()
-        try:
-            parsed = urlsplit(raw_base)
-        except ValueError:
-            raise HTTPException(503, "model_provider_configuration_required") from None
-        if (
-            parsed.scheme not in ("http", "https")
-            or not parsed.hostname
-            or parsed.username
-            or parsed.password
-            or parsed.query
-            or parsed.fragment
-            or not re.fullmatch(r"(?:/[A-Za-z0-9._-]+)*/?", parsed.path)
-        ):
-            raise HTTPException(503, "model_provider_configuration_required")
-        if (
-            not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}", model)
-            or not key
-        ):
-            raise HTTPException(503, "model_provider_configuration_required")
-        return provider, {
-            "model": model,
-            "api_key": key,
-            "dialect": dialect,
-            "protocol": protocol,
-            "base_url": raw_base.rstrip("/"),
-        }
-    else:
-        raise HTTPException(503, "model_provider_invalid")
-    if (
-        not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}", model)
-        or not key
-    ):
-        raise HTTPException(503, "model_provider_configuration_required")
-    return provider, {"model": model, "api_key": key, "dialect": dialect}
-
-
-def anthropic_provider_request(config: dict, payload: LocalGenerate):
-    base = config["base_url"]
-    url = base + ("/messages" if base.endswith("/v1") else "/v1/messages")
-    content = [
-        {
-            "type": "image",
-            "source": {
-                "type": "base64",
-                "media_type": image.mime,
-                "data": image.data,
-            },
-        }
-        for image in payload.images
-    ]
-    content.append({"type": "text", "text": payload.inputJson})
-    body = {
-        "model": config["model"],
-        "max_tokens": payload.maxOutputTokens,
-        "system": payload.instruction,
-        "messages": [{"role": "user", "content": content}],
-    }
-    headers = {
-        "Authorization": f"Bearer {config['api_key']}",
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-    }
-    return url, headers, body
-
-
-def normalize_anthropic_response(payload: bytes) -> bytes:
-    try:
-        body = json.loads(payload)
-        blocks = body.get("content") or []
-        text = "".join(
-            block.get("text") or ""
-            for block in blocks
-            if isinstance(block, dict) and block.get("type") == "text"
-        ).strip()
-        if text.startswith("```"):
-            text = re.sub(r"^```(?:json)?\s*", "", text)
-            if text.endswith("```"):
-                text = text[:-3].strip()
-        usage = body.get("usage") or {}
-        normalized = {
-            "choices": [
-                {
-                    "finish_reason": "stop"
-                    if body.get("stop_reason") == "end_turn"
-                    else "length",
-                    "message": {"content": text},
-                }
-            ],
-            "usage": {
-                "prompt_tokens": usage.get("input_tokens")
-                if isinstance(usage.get("input_tokens"), int)
-                else None,
-                "completion_tokens": usage.get("output_tokens")
-                if isinstance(usage.get("output_tokens"), int)
-                else None,
-            },
-        }
-        return json.dumps(normalized).encode()
-    except (ValueError, TypeError, AttributeError):
-        raise HTTPException(502, "provider_output_invalid") from None
-
-
-def normalize_provider_response(provider: str, payload: bytes) -> bytes:
-    """Adapt provider output to the OpenAI chat shape the local worker parses."""
-    if provider == "deepseek":
-        return payload
-    try:
-        body = json.loads(payload)
-        candidates = body.get("candidates") or []
-        candidate = candidates[0] if candidates else {}
-        parts = (candidate.get("content") or {}).get("parts") or []
-        text = "".join(
-            part.get("text") or ""
-            for part in parts
-            if isinstance(part, dict) and not part.get("thought")
-        )
-        usage = body.get("usageMetadata") or {}
-        prompt_tokens = usage.get("promptTokenCount")
-        completion = usage.get("candidatesTokenCount")
-        thoughts = usage.get("thoughtsTokenCount", 0)
-        completion_tokens = (
-            completion + (thoughts if isinstance(thoughts, int) else 0)
-            if isinstance(completion, int)
-            else None
-        )
-        normalized = {
-            "choices": [
-                {
-                    "finish_reason": "stop"
-                    if candidate.get("finishReason") == "STOP"
-                    else "length",
-                    "message": {"content": text},
-                }
-            ],
-            "usage": {
-                "prompt_tokens": prompt_tokens
-                if isinstance(prompt_tokens, int)
-                else None,
-                "completion_tokens": completion_tokens,
-            },
-        }
-        return json.dumps(normalized).encode()
-    except (ValueError, TypeError, AttributeError):
-        raise HTTPException(502, "provider_output_invalid") from None
-
-
 class Readiness(InternalPayload):
+    # Kept for wire compatibility with older readiness probes; provider
+    # credentials live in the LiteLLM config env now, not in this service.
     credentials: Annotated[list[Credential], Field(min_length=1, max_length=64)]
 
 
@@ -249,6 +86,136 @@ class ImportExam(InternalPayload):
     data: Annotated[str, Field(min_length=1, max_length=4 * ((DOCX_LIMIT + 2) // 3))]
     examCode: Annotated[str, Field(min_length=1, max_length=50)]
     maxScoreUnits: Annotated[int, Field(ge=1, le=1000000)]
+
+
+def _resolve_env(value):
+    """Substitute LiteLLM's ``os.environ/NAME`` references before Router sees them."""
+    if isinstance(value, dict):
+        return {key: _resolve_env(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_resolve_env(item) for item in value]
+    if isinstance(value, str) and value.startswith("os.environ/"):
+        return os.environ.get(value.split("/", 1)[1], "")
+    return value
+
+
+def _config_path() -> str:
+    return (
+        os.environ.get("ASSESSMENT_LITELLM_CONFIG_PATH") or DEFAULT_CONFIG_PATH
+    ).strip()
+
+
+def _load_config():
+    import yaml
+
+    try:
+        with open(_config_path(), "rb") as handle:
+            raw = handle.read(512 * 1024)
+        config = _resolve_env(yaml.safe_load(raw))
+    except (OSError, yaml.YAMLError):
+        raise HTTPException(503, "model_provider_configuration_required") from None
+    models = config.get("model_list") if isinstance(config, dict) else None
+    if not isinstance(models, list) or not models:
+        raise HTTPException(503, "model_provider_configuration_required")
+    names: set[str] = set()
+    for entry in models:
+        if not isinstance(entry, dict):
+            raise HTTPException(503, "model_provider_configuration_required")
+        name = entry.get("model_name")
+        params = entry.get("litellm_params")
+        if (
+            not isinstance(name, str)
+            or not MODEL_ALIAS.fullmatch(name)
+            or not isinstance(params, dict)
+            or not isinstance(params.get("model"), str)
+            or not params["model"]
+            or ("api_key" in params and not params.get("api_key"))
+            or ("api_base" in params and not params.get("api_base"))
+        ):
+            raise HTTPException(503, "model_provider_configuration_required")
+        names.add(name)
+    return config, names
+
+
+_router_state: dict[str, object] = {"digest": None, "router": None}
+
+
+def litellm_router():
+    """Return ``(Router, model_names)`` built from the mounted LiteLLM config.
+
+    The config is re-read on every call so a rotated upstream key or an edited
+    alias takes effect without a restart; the Router is only rebuilt when the
+    resolved config changes.
+    """
+    config, names = _load_config()
+    settings = config.get("litellm_settings") or {}
+    router_settings = config.get("router_settings") or {}
+    digest = hashlib.sha256(
+        json.dumps(config, sort_keys=True, default=str).encode()
+    ).hexdigest()
+    if _router_state["digest"] != digest or _router_state["router"] is None:
+        module = litellm_module()
+        from litellm import Router
+
+        callbacks = settings.get("success_callback") or []
+        if isinstance(callbacks, list) and callbacks:
+            module.success_callback = callbacks
+        module.drop_params = bool(settings.get("drop_params", False))
+        # Metadata-only tracing (e.g. Langfuse) must not ship prompts/images.
+        module.turn_off_message_logging = bool(
+            settings.get("turn_off_message_logging", False)
+        )
+        router = Router(
+            model_list=config["model_list"],
+            num_retries=int(settings.get("num_retries", 1) or 0),
+            timeout=float(settings.get("request_timeout", 85) or 85),
+            fallbacks=router_settings.get("fallbacks") or None,
+            set_verbose=False,
+        )
+        _router_state.update(digest=digest, router=router)
+    return _router_state["router"], names
+
+
+def litellm_model(
+    model_env: str = "ASSESSMENT_LITELLM_MODEL",
+    default: str = "assessment-vision",
+) -> str:
+    model = (os.environ.get(model_env) or "").strip()
+    if not model and model_env == "ASSESSMENT_LITELLM_MODEL":
+        model = (os.environ.get("ASSESSMENT_LITELLM_TEXT_MODEL") or "").strip()
+    model = model or default
+    if not MODEL_ALIAS.fullmatch(model):
+        raise HTTPException(503, "model_provider_configuration_required")
+    return model
+
+
+def chat_messages(
+    instruction: str, input_json: str, images: list[Image]
+) -> list[dict]:
+    content: object = input_json
+    if images:
+        content = [{"type": "text", "text": input_json}]
+        content.extend(
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:{image.mime};base64,{image.data}"},
+            }
+            for image in images
+        )
+    return [
+        {"role": "system", "content": instruction},
+        {"role": "user", "content": content},
+    ]
+
+
+def assert_provider_dialect(provider: str, dialect: str) -> None:
+    """Routing snapshots still name a provider/dialect pair; keep rejecting
+    mismatches so a bad snapshot fails before any model call."""
+    if (provider == "google" and dialect == "google_generate_content") or (
+        provider == "deepseek" and dialect == "openai_chat_completions"
+    ):
+        return
+    raise HTTPException(422, "provider_dialect_invalid")
 
 
 async def read_payload(request: Request, model: type[BaseModel], limit: int):
@@ -266,85 +233,54 @@ async def read_payload(request: Request, model: type[BaseModel], limit: int):
         raise HTTPException(422, "inference_request_invalid") from None
 
 
-def provider_key(credential: Credential) -> str:
-    ref = credential.credentialRef
-    prefix = f"ASSESSMENT_{credential.provider.upper()}_"
-    native = ref.endswith("_API_KEY") and ref.startswith(prefix)
-    reserved = (
-        ref == "ASSESSMENT_INFERENCE_TOKEN"
-        or ref.endswith("_CREDENTIAL_REFS")
-        or (
-            ref.endswith("_API_KEY")
-            and ref.startswith(("ASSESSMENT_GOOGLE_", "ASSESSMENT_DEEPSEEK_"))
-            and not native
-        )
-    )
-    legacy_refs = os.environ.get(f"{prefix}CREDENTIAL_REFS", "")
-    if reserved or (not native and ref not in legacy_refs.split(",")):
-        raise HTTPException(422, "inference_request_invalid")
-    key = os.environ.get(ref)
-    if not key:
-        raise HTTPException(503, "provider_credentials_required")
-    return key
+async def gateway_completion(
+    request: Request,
+    model: str,
+    max_tokens: int,
+    instruction: str,
+    input_json: str,
+    images: list[Image],
+):
+    module = litellm_module()
+    router, names = litellm_router()
+    if model not in names:
+        raise HTTPException(503, "model_provider_configuration_required")
+    slots = request.app.state.slots
+    if slots.locked():
+        raise HTTPException(503, "inference_busy")
+    async with slots:
+        try:
+            async with asyncio.timeout(90):
+                response = await router.acompletion(
+                    model=model,
+                    messages=chat_messages(instruction, input_json, images),
+                    max_tokens=max_tokens,
+                    response_format={"type": "json_object"},
+                )
+        except (TimeoutError, module.Timeout):
+            raise HTTPException(504, "provider_timeout") from None
+        except Exception as error:  # noqa: BLE001 - sanitize every upstream failure
+            status = getattr(error, "status_code", None)
+            if isinstance(status, int) and 400 <= status <= 599:
+                raise HTTPException(status, f"provider_http_{status}") from None
+            raise HTTPException(502, "provider_unavailable") from None
+    try:
+        data = json.loads(response.model_dump_json())
+    except (AttributeError, TypeError, ValueError):
+        raise HTTPException(502, "provider_output_invalid") from None
+    # Some upstreams ignore response_format and wrap JSON in a code fence.
+    for choice in data.get("choices") or []:
+        message = choice.get("message") if isinstance(choice, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, str) and content.lstrip().startswith("```"):
+            message["content"] = FENCE.sub("", content.strip())
+    payload = json.dumps(data, ensure_ascii=False)
+    if len(payload.encode()) > RESPONSE_LIMIT:
+        raise HTTPException(502, "provider_response_limit")
+    return Response(payload, media_type="application/json")
 
 
-def provider_request(request: Generate, key: str):
-    if request.provider == "google" and request.dialect == "google_generate_content":
-        config = {
-            "responseMimeType": "application/json",
-            "maxOutputTokens": request.maxOutputTokens,
-        }
-        if request.reasoningPolicy == "disabled" and request.model.startswith("gemini-2.5-flash"):
-            config["thinkingConfig"] = {"thinkingBudget": 0}
-        if request.reasoningPolicy == "low":
-            if not request.model.startswith("gemini-3"):
-                raise HTTPException(422, "reasoning_policy_unsupported")
-            config["thinkingConfig"] = {"thinkingLevel": "low"}
-        parts = [{"text": request.inputJson}]
-        parts.extend(
-            {"inlineData": {"mimeType": image.mime, "data": image.data}}
-            for image in request.images
-        )
-        return (
-            f"https://generativelanguage.googleapis.com/v1beta/models/{request.model}:generateContent",
-            {"x-goog-api-key": key},
-            {
-                "systemInstruction": {"parts": [{"text": request.instruction}]},
-                "contents": [{"role": "user", "parts": parts}],
-                "generationConfig": config,
-            },
-        )
-    if request.provider == "deepseek" and request.dialect == "openai_chat_completions":
-        content = request.inputJson
-        if request.images:
-            content = [{"type": "text", "text": request.inputJson}]
-            content.extend(
-                {
-                    "type": "image_url",
-                    "image_url": {"url": f"data:{image.mime};base64,{image.data}"},
-                }
-                for image in request.images
-            )
-        body = {
-            "model": request.model,
-            "messages": [
-                {"role": "system", "content": request.instruction},
-                {"role": "user", "content": content},
-            ],
-            "max_tokens": request.maxOutputTokens,
-            "response_format": {"type": "json_object"},
-        }
-        if request.reasoningPolicy == "disabled":
-            body["thinking"] = {"type": "disabled"}
-        return (
-            "https://api.deepseek.com/chat/completions",
-            {"Authorization": f"Bearer {key}"},
-            body,
-        )
-    raise HTTPException(422, "provider_dialect_invalid")
-
-
-def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
+def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         token = os.environ.get("ASSESSMENT_INFERENCE_TOKEN", "")
@@ -352,14 +288,7 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
             raise RuntimeError("assessment_inference_token_invalid")
         app.state.authorization = f"Bearer {token}".encode()
         app.state.slots = asyncio.Semaphore(2)
-        async with httpx.AsyncClient(
-            transport=transport,
-            follow_redirects=False,
-            trust_env=False,
-            timeout=httpx.Timeout(90.0, connect=8.0),
-        ) as provider:
-            app.state.provider = provider
-            yield
+        yield
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -377,9 +306,10 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
         authorize(request)
         if os.environ.get("ASSESSMENT_INFERENCE_MODE") != "synthetic":
             raise HTTPException(403, "public_inference_disabled")
-        payload = await read_payload(request, Readiness, 8192)
-        for credential in payload.credentials:
-            provider_key(credential)
+        await read_payload(request, Readiness, 8192)
+        _, names = litellm_router()
+        if litellm_model() not in names:
+            raise HTTPException(503, "model_provider_configuration_required")
         return Response(status_code=204)
 
     @app.post("/v1/import-exam")
@@ -403,105 +333,35 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
         if os.environ.get("ASSESSMENT_INFERENCE_MODE") != "synthetic":
             raise HTTPException(403, "public_inference_disabled")
         payload = await read_payload(request, Generate, REQUEST_LIMIT)
-        key = provider_key(payload)
-        url, headers, body = provider_request(payload, key)
-        return await generate_response(request, url, headers, body)
+        assert_provider_dialect(payload.provider, payload.dialect)
+        return await gateway_completion(
+            request,
+            payload.model,
+            payload.maxOutputTokens,
+            payload.instruction,
+            payload.inputJson,
+            payload.images,
+        )
 
     @app.get("/v1/local-readiness", status_code=204)
     async def local_readiness(request: Request):
         authorize(request)
-        provider, _ = model_provider_config()
-        if provider == "local":
-            local_model_config()
+        _, names = litellm_router()
+        if litellm_model() not in names:
+            raise HTTPException(503, "model_provider_configuration_required")
         return Response(status_code=204)
 
     @app.post("/v1/generate-local")
     async def generate_local(request: Request):
         authorize(request)
         payload = await read_payload(request, LocalGenerate, REQUEST_LIMIT)
-        provider, config = model_provider_config()
-        if provider == "local":
-            url, model = local_model_config()
-            token = os.environ.get("ASSESSMENT_LOCAL_MODEL_TOKEN", "")
-            headers = {"Authorization": f"Bearer {token}"} if token else {}
-            content = [{"type": "text", "text": payload.inputJson}]
-            content.extend(
-                {"type": "image_url", "image_url": {"url": f"data:{image.mime};base64,{image.data}"}}
-                for image in payload.images
-            )
-            body = {
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": payload.instruction},
-                    {"role": "user", "content": content if payload.images else payload.inputJson},
-                ],
-                "max_tokens": payload.maxOutputTokens,
-                "response_format": {"type": "json_object"},
-            }
-            return await generate_response(request, url, headers, body)
-        if provider == "deepseek" and config.get("protocol") == "anthropic":
-            url, headers, body = anthropic_provider_request(config, payload)
-            raw = await fetch_provider(request, url, headers, body)
-            return Response(
-                normalize_anthropic_response(raw),
-                media_type="application/json",
-            )
-        generation = Generate(
-            provider=provider,
-            dialect=config["dialect"],
-            model=config["model"],
-            credentialRef="ASSESSMENT_GOOGLE_API_KEY"
-            if provider == "google"
-            else "ASSESSMENT_DEEPSEEK_API_KEY",
-            reasoningPolicy="disabled",
-            maxOutputTokens=payload.maxOutputTokens,
-            instruction=payload.instruction,
-            inputJson=payload.inputJson,
-            images=payload.images,
-        )
-        url, headers, body = provider_request(generation, config["api_key"])
-        if provider == "deepseek" and config.get("base_url") != "https://api.deepseek.com":
-            base = config["base_url"]
-            url = base + (
-                "/chat/completions" if base.endswith("/v1") else "/v1/chat/completions"
-            )
-        raw = await fetch_provider(request, url, headers, body)
-        return Response(
-            normalize_provider_response(provider, raw),
-            media_type="application/json",
-        )
-
-    async def fetch_provider(request: Request, url: str, headers: dict, body: dict) -> bytes:
-        slots = request.app.state.slots
-        if slots.locked():
-            raise HTTPException(503, "inference_busy")
-        async with slots:
-            try:
-                async with asyncio.timeout(90):
-                    async with request.app.state.provider.stream(
-                        "POST", url, headers=headers, json=body
-                    ) as response:
-                        if response.is_redirect:
-                            raise HTTPException(502, "provider_redirect_denied")
-                        if not response.is_success:
-                            raise HTTPException(
-                                response.status_code, f"provider_http_{response.status_code}"
-                            )
-                        output = bytearray()
-                        async for chunk in response.aiter_bytes(chunk_size=65536):
-                            if len(output) + len(chunk) > RESPONSE_LIMIT:
-                                raise HTTPException(502, "provider_response_limit")
-                            output.extend(chunk)
-            except (TimeoutError, httpx.TimeoutException):
-                raise HTTPException(504, "provider_timeout") from None
-            except httpx.RequestError:
-                raise HTTPException(502, "provider_unavailable") from None
-        return bytes(output)
-
-    async def generate_response(request: Request, url: str, headers: dict, body: dict):
-        return Response(
-            await fetch_provider(request, url, headers, body),
-            media_type="application/json",
+        return await gateway_completion(
+            request,
+            litellm_model(),
+            payload.maxOutputTokens,
+            payload.instruction,
+            payload.inputJson,
+            payload.images,
         )
 
     return app

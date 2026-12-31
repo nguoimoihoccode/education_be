@@ -77,7 +77,28 @@ class AssessmentComposePrivacyTest(unittest.TestCase):
         self.assertIn("assessment-data-net", services["assessment-redis"]["networks"])
         self.assertNotIn("ports", inference)
         self.assertNotIn("ports", gateway)
-        self.assertNotIn("volumes", gateway)
+        # LiteLLM runs in-process (the ~773 MB proxy does not fit the VPS):
+        # both services read only the mounted LiteLLM config, and the external
+        # gateway gets no storage/workspace volume.
+        self.assertNotIn("assessment-litellm", services)
+        for name, service in (("inference", inference), ("gateway", gateway)):
+            volumes = service.get("volumes", [])
+            self.assertEqual(len(volumes), 1, name)
+            self.assertEqual(volumes[0]["target"], "/app/assessment-config")
+            self.assertTrue(volumes[0]["read_only"])
+            self.assertTrue(volumes[0]["source"].endswith("assessment-config"))
+            self.assertEqual(
+                service["environment"]["LITELLM_LOCAL_MODEL_COST_MAP"], "True"
+            )
+        for name in ("backend", "assessment-worker"):
+            env = services[name]["environment"]
+            for key in (
+                "ASSESSMENT_LITELLM_UPSTREAM_KEY",
+                "ASSESSMENT_LITELLM_UPSTREAM_URL",
+                "LITELLM_MASTER_KEY",
+                "ASSESSMENT_EXTERNAL_GRADING_LITELLM_API_KEY",
+            ):
+                self.assertNotIn(key, env)
         self.assertIn("external_grading:app", gateway["command"])
         self.assertEqual(gateway["image"], inference["image"])
 

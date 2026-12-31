@@ -72,4 +72,5 @@ assessment-worker/**/__pycache__/
 assessment-worker/**/*.pyc
 assessment-config/*
 !assessment-config/README.md
+!assessment-config/litellm.example.yaml
 !assessment-config/*.example.json

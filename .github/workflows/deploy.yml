@@ -234,7 +234,7 @@ jobs:
             if [ "$assessment_enabled" = "true" ]; then
               config_dir="$(grep -E '^ASSESSMENT_CONFIG_DIR=' .env.prod | tail -n1 | cut -d= -f2- || true)"
               missing=""
-              for required in .env.assessment-worker .env.assessment-inference "${config_dir:-./assessment-config}/routing.json"; do
+              for required in .env.assessment-worker .env.assessment-inference .env.assessment-litellm "${config_dir:-./assessment-config}/routing.json" "${config_dir:-./assessment-config}/litellm.yaml"; do
                 [ -f "$required" ] || missing="$missing $required"
               done
               if [ -n "$missing" ]; then
