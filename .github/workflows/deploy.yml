@@ -417,5 +417,6 @@ jobs:
             fi
 
             printf '%s' "$IMAGE_TAG" > .last-backend-tag
-            python3 scripts/retain-docker-images.py --keep 3 "$BACKEND_IMAGE" "$ASSESSMENT_WORKER_IMAGE" "$ASSESSMENT_INFERENCE_IMAGE" "$DB_IMAGE"
+            # Keep current + previous image only: the VPS has 1.9 GiB RAM and a 28 GB disk.
+            python3 scripts/retain-docker-images.py --keep 2 "$BACKEND_IMAGE" "$ASSESSMENT_WORKER_IMAGE" "$ASSESSMENT_INFERENCE_IMAGE" "$DB_IMAGE"
             docker compose -f docker-compose.prod.yml --env-file .env.prod ps
