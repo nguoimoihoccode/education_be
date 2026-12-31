@@ -111,6 +111,47 @@ SCHEMA = {
 _VALIDATOR = jsonschema.Draft7Validator(SCHEMA)
 
 
+def _number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def _expand_segment(points: Any) -> Any:
+    """Expand a 2-point text-line segment into an axis-aligned box (BUG-QT-16).
+
+    The reader sometimes returns a text line as its two end points; the schema
+    needs a polygon of 3..8 vertices.  The scale (0..1, 0..100 or 0..1000) is
+    still decided afterwards by :func:`normalize_polygon`; a flat segment gets
+    a hair-width pad in its own scale so the box keeps an area and stays inside
+    the coordinate range.
+    """
+    if (
+        not isinstance(points, (list, tuple))
+        or len(points) != 2
+        or not all(
+            isinstance(point, (list, tuple))
+            and len(point) == 2
+            and all(_number(value) for value in point)
+            for point in points
+        )
+    ):
+        return points
+    (x1, y1), (x2, y2) = points
+    left, right = sorted((float(x1), float(x2)))
+    top, bottom = sorted((float(y1), float(y2)))
+    largest = max(abs(left), abs(right), abs(top), abs(bottom))
+    scale = 1.0 if largest <= 1 else 1000.0 if largest > 100 else 100.0
+    pad = scale / 2000.0
+    if left == right:
+        left, right = max(0.0, left - pad), min(scale, right + pad)
+    if top == bottom:
+        top, bottom = max(0.0, top - pad), min(scale, bottom + pad)
+    return [[left, top], [right, top], [right, bottom], [left, bottom]]
+
+
 def normalize_reader_output(value: Any) -> Any:
     """Tolerate known reader-output variations before schema validation.
 
@@ -123,7 +164,9 @@ def normalize_reader_output(value: Any) -> Any:
     * a region whose ``content`` is null (the model writes null for background
       and printed-question regions, though the schema field is an object) gets
       an empty object; persistence already reads a missing content as ``{}``
-      (BUG-QT-15).
+      (BUG-QT-15);
+    * a region whose ``polygon`` is a 2-point text-line segment is expanded to
+      its axis-aligned box before the polygon normalization (BUG-QT-16).
     """
     if not isinstance(value, dict):
         return value
@@ -141,7 +184,9 @@ def normalize_reader_output(value: Any) -> Any:
                     updated.pop("questionKey")
                 if "content" in updated and updated["content"] is None:
                     updated["content"] = {}
-                shape = normalize_polygon(updated.get("polygon"))
+                shape = normalize_polygon(
+                    _expand_segment(updated.get("polygon"))
+                )
                 if shape is not None:
                     updated["polygon"] = shape
                 region = updated

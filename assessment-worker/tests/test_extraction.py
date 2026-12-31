@@ -189,3 +189,50 @@ def test_normalizes_a_null_region_content_to_an_empty_object():
     ]
     result = validate_page_read(payload)
     assert [region["content"] for region in result["regions"]] == [{}, {}]
+
+
+def test_expands_two_point_text_line_polygons_into_boxes():
+    """BUG-QT-16: the reader returns a text line as its two end points on a
+    0–1000 scale; each must become a 4-point box inside the primary sheet."""
+    import json
+
+    payload = json.loads(
+        (
+            Path(__file__).parent
+            / "fixtures"
+            / "reader-output-two-point-polygon.json"
+        ).read_text("utf-8")
+    )
+    assert len(payload["regions"][3]["polygon"]) == 2
+    result = validate_page_read(payload)
+    assert len(result["regions"]) == 5
+    assert result["regions"][3]["polygon"] == [
+        [0.093, 0.638],
+        [0.91, 0.638],
+        [0.91, 0.673],
+        [0.093, 0.673],
+    ]
+    assert result["regions"][4]["polygon"] == [
+        [0.093, 0.68],
+        [0.91, 0.68],
+        [0.91, 0.714],
+        [0.093, 0.714],
+    ]
+
+
+def test_expands_a_flat_two_point_segment_with_a_small_pad():
+    payload = page()
+    payload["regions"] = [
+        {
+            **payload["regions"][0],
+            "polygon": [[100, 500], [900, 500]],
+            "content": {},
+        }
+    ]
+    result = validate_page_read(payload)
+    assert result["regions"][0]["polygon"] == [
+        [0.1, 0.4995],
+        [0.9, 0.4995],
+        [0.9, 0.5005],
+        [0.1, 0.5005],
+    ]

@@ -1,0 +1,170 @@
+{
+ "pageRole": "mixed",
+ "primaryPolygon": [
+  [
+   38,
+   32
+  ],
+  [
+   967,
+   32
+  ],
+  [
+   967,
+   944
+  ],
+  [
+   38,
+   944
+  ]
+ ],
+ "examCode": "102",
+ "questionFragments": [
+  {
+   "questionKey": "I.1",
+   "text": "Tỉ số truyền",
+   "kind": "single_choice",
+   "maxUnits": 2,
+   "options": [
+    {
+     "id": "A",
+     "text": "(n_1)/(x)"
+    },
+    {
+     "id": "B",
+     "text": "2"
+    }
+   ]
+  },
+  {
+   "questionKey": "II.1",
+   "text": "Nêu công dụng.",
+   "kind": "rubric_text",
+   "maxUnits": null
+  }
+ ],
+ "regions": [
+  {
+   "regionKey": "p1_r1",
+   "role": "student_choice",
+   "questionKey": "I.1",
+   "polygon": [
+    [
+     88,
+     203
+    ],
+    [
+     111,
+     203
+    ],
+    [
+     111,
+     225
+    ],
+    [
+     88,
+     225
+    ]
+   ],
+   "text": "A",
+   "content": {
+    "selectedOptionId": "A",
+    "ambiguityCodes": []
+   },
+   "observationState": "readable"
+  },
+  {
+   "regionKey": "p1_r2",
+   "role": "student_choice",
+   "questionKey": "I.1",
+   "polygon": [
+    [
+     88,
+     238
+    ],
+    [
+     111,
+     238
+    ],
+    [
+     111,
+     261
+    ],
+    [
+     88,
+     261
+    ]
+   ],
+   "text": "B",
+   "content": {
+    "selectedOptionId": null,
+    "ambiguityCodes": []
+   },
+   "observationState": "confirmed_blank"
+  },
+  {
+   "regionKey": "p1_r3",
+   "role": "student_text",
+   "questionKey": "II.1",
+   "polygon": [
+    [
+     93,
+     542
+    ],
+    [
+     910,
+     542
+    ],
+    [
+     910,
+     631
+    ],
+    [
+     93,
+     631
+    ]
+   ],
+   "text": "Bộ truyền động đai dùng để truyền chuyển động quay giữa các trục đặt xa nhau, được ứng dụng trong chế tạo máy và các thiết bị cơ khí.",
+   "content": {
+    "text": "Bộ truyền động đai dùng để truyền chuyển động quay giữa các trục đặt xa nhau, được ứng dụng trong chế tạo máy và các thiết bị cơ khí."
+   },
+   "observationState": "readable"
+  },
+  {
+   "regionKey": "p1_r4",
+   "role": "student_text",
+   "questionKey": "II.1",
+   "polygon": [
+    [
+     93,
+     638
+    ],
+    [
+     910,
+     673
+    ]
+   ],
+   "text": null,
+   "content": {},
+   "observationState": "confirmed_blank"
+  },
+  {
+   "regionKey": "p1_r5",
+   "role": "student_text",
+   "questionKey": "II.1",
+   "polygon": [
+    [
+     93,
+     680
+    ],
+    [
+     910,
+     714
+    ]
+   ],
+   "text": null,
+   "content": {},
+   "observationState": "confirmed_blank"
+  }
+ ]
+}
