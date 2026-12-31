@@ -17,6 +17,7 @@ from typing import Any
 import jsonschema
 
 from .db.jobs import JobError
+from .private_layout import normalize_polygon
 
 Polygon = list[list[float]]
 
@@ -110,12 +111,39 @@ SCHEMA = {
 _VALIDATOR = jsonschema.Draft7Validator(SCHEMA)
 
 
+def normalize_reader_polygons(value: Any) -> Any:
+    """Put reader output polygons on 0..1 like the layout (BUG-QT-04).
+
+    A model that answers coordinates on a 0–1000 or 0–100 scale is normalized
+    with the same helper as ``private_page``; invalid shapes are left as-is so
+    the schema rejects them with ``reader_schema_invalid``.
+    """
+    if not isinstance(value, dict):
+        return value
+    page = dict(value)
+    primary = normalize_polygon(page.get("primaryPolygon"))
+    if primary is not None:
+        page["primaryPolygon"] = primary
+    regions = page.get("regions")
+    if isinstance(regions, list):
+        normalized: list[Any] = []
+        for region in regions:
+            if isinstance(region, dict):
+                shape = normalize_polygon(region.get("polygon"))
+                if shape is not None:
+                    region = {**region, "polygon": shape}
+            normalized.append(region)
+        page["regions"] = normalized
+    return page
+
+
 def validate_page_read(input: Any) -> dict[str, Any]:
+    candidate = normalize_reader_polygons(input)
     try:
-        _VALIDATOR.validate(input)
+        _VALIDATOR.validate(candidate)
     except jsonschema.ValidationError:
         raise JobError("reader_schema_invalid") from None
-    page: dict[str, Any] = input
+    page: dict[str, Any] = candidate
     if len({region["regionKey"] for region in page["regions"]}) != len(
         page["regions"]
     ):

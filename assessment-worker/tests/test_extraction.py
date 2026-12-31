@@ -109,3 +109,41 @@ def test_background_regions_may_sit_outside_the_primary_sheet():
     validate_page_read(
         page(primaryPolygon=[[0, 0], [0.7, 0], [0.7, 0.7], [0, 0.7]], regions=[region])
     )
+
+
+def test_normalizes_reader_polygons_reported_on_a_0_1000_scale():
+    raw = page(
+        primaryPolygon=[[0, 0], [1000, 0], [1000, 1000], [0, 1000]],
+        regions=[
+            {
+                **page()["regions"][0],
+                "polygon": [[100, 100], [400, 100], [400, 400]],
+            }
+        ],
+    )
+    result = validate_page_read(raw)
+    assert result["primaryPolygon"] == [
+        [0.0, 0.0],
+        [1.0, 0.0],
+        [1.0, 1.0],
+        [0.0, 1.0],
+    ]
+    assert result["regions"][0]["polygon"] == [
+        [0.1, 0.1],
+        [0.4, 0.1],
+        [0.4, 0.4],
+    ]
+
+
+def test_rejects_reader_polygons_beyond_the_0_1000_scale():
+    raw = page(
+        regions=[
+            {
+                **page()["regions"][0],
+                "polygon": [[0, 0], [2000, 0], [2000, 2000]],
+            }
+        ]
+    )
+    with pytest.raises(JobError) as error:
+        validate_page_read(raw)
+    assert str(error.value) == "reader_schema_invalid"
