@@ -1,5 +1,5 @@
 import { AssessmentModule } from './modules/assessment/assessment.module';
-import { ASSESSMENT_ENTITIES } from './modules/assessment/entities/assessment.entities';
+import { APP_ENTITIES } from './database/data-source';
 import { Module } from '@nestjs/common';
 import { APP_GUARD, APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -46,51 +46,6 @@ import { AiModule } from './modules/ai/ai.module';
 import { SchoolModule } from './modules/school/school.module';
 import { CostOverviewModule } from './modules/cost-overview/cost-overview.module';
 
-// Entities
-import { User } from './modules/users/entities/user.entity';
-import { RefreshToken } from './modules/auth/entities/refresh-token.entity';
-import { TokenBlacklist } from './modules/auth/entities/token-blacklist.entity';
-import { AuthLoginAttempt } from './modules/auth/entities/auth-login-attempt.entity';
-
-// Education Entities
-import {
-  Language,
-  Course,
-  Lesson,
-  Vocabulary,
-  Exercise,
-  UserCourse,
-  UserLesson,
-  UserVocabulary,
-  UserStreak,
-  FlashcardDeck,
-  Flashcard,
-  UserFlashcard,
-  ReviewSession,
-  Quiz,
-  QuizQuestion,
-  QuizSession,
-  DailyLearningTask,
-} from './modules/education/entities';
-
-import { EducationActivityLog } from './modules/activity-log/entities/activity-log.entity';
-import { EducationDataExport } from './modules/data-export/entities/data-export.entity';
-import { AiConversation } from './modules/ai/entities/ai-conversation.entity';
-import { AiMessage } from './modules/ai/entities/ai-message.entity';
-import { AiProviderSettings } from './modules/ai/entities/ai-provider-settings.entity';
-import { AiEmbeddingSettings } from './modules/ai/entities/ai-embedding-settings.entity';
-import { AiKnowledgeChunk } from './modules/ai/entities/ai-knowledge-chunk.entity';
-
-// School Entities
-import {
-  School,
-  AcademicYear,
-  Subject,
-  SchoolClass,
-  TeachingAssignment,
-  ClassMembership,
-} from './modules/school/entities';
-
 @Module({
   imports: [
     // Configuration with validation
@@ -130,45 +85,11 @@ import {
         username: configService.get<string>('DB_USERNAME', 'postgres'),
         password: configService.get<string>('DB_PASSWORD', 'postgres'),
         database: configService.get<string>('DB_DATABASE', 'stock_db'),
-        entities: [
-          ...ASSESSMENT_ENTITIES,
-          User,
-          RefreshToken,
-          TokenBlacklist,
-          AuthLoginAttempt,
-          // Education entities
-          Language,
-          Course,
-          Lesson,
-          Vocabulary,
-          Exercise,
-          UserCourse,
-          UserLesson,
-          UserVocabulary,
-          UserStreak,
-          FlashcardDeck,
-          Flashcard,
-          UserFlashcard,
-          ReviewSession,
-          Quiz,
-          QuizQuestion,
-          QuizSession,
-          DailyLearningTask,
-          EducationActivityLog,
-          EducationDataExport,
-          AiConversation,
-          AiMessage,
-          AiProviderSettings,
-          AiEmbeddingSettings,
-          AiKnowledgeChunk,
-          // School entities
-          School,
-          AcademicYear,
-          Subject,
-          SchoolClass,
-          TeachingAssignment,
-          ClassMembership,
-        ],
+        // One shared entity list (data-source.ts / bootstrap CLI / app). An
+        // inline copy here drifted and missed 7 school/AI entities, causing
+        // EntityMetadataNotFoundError on /timetable, /grades/report and
+        // ai_usage_logs (BUG-CORE-01).
+        entities: APP_ENTITIES,
         synchronize:
           configService.get<string>('NODE_ENV') === 'development' &&
           configService.get<boolean>('ALLOW_DB_SYNC', false),
