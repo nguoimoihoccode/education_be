@@ -46,6 +46,7 @@ async def _run(
     reader_fragments: list,
     manual: bool,
     uuid_ids: bool = False,
+    uuid_version: bool = False,
 ):
     question = {
         "questionKey": "II.1",
@@ -61,8 +62,11 @@ async def _run(
         "options": [{"id": "A", "text": "Yes"}],
         "answerKey": "A",
     }
+    # asyncpg returns uuid columns as uuid.UUID while the job's JSON payload
+    # carries the same id as a string (BUG-QT-14).
+    version_id = uuid.uuid4() if uuid_version else "v1"
     version = {
-        "id": "v1",
+        "id": version_id,
         "exam_code": "102",
         "version_number": 1,
         "state": "approved",
@@ -75,7 +79,7 @@ async def _run(
         "assessment_id": "a1",
         "deleted_at": None,
         "input_revision": 1,
-        "exam_version_id": "v1",
+        "exam_version_id": version_id,
         "current_page_ids": ["page1"],
         "current_answer_revision_ids": {}
         if uuid_ids
@@ -86,7 +90,7 @@ async def _run(
     previous = {
         "id": "review1",
         "revision_number": 1,
-        "exam_version_id": "v1",
+        "exam_version_id": version_id,
         "effective_results": [
             {
                 "questionKey": "II.1",
@@ -184,7 +188,7 @@ async def _run(
             if sql == p.PRESERVED:
                 return {
                     "id": args[0],
-                    "exam_version_id": "v1",
+                    "exam_version_id": version_id,
                     "question_key": args[3],
                     "observation_state": "readable",
                     "content": {"text": "Answer", "selectedOptionId": "A"},
@@ -242,7 +246,7 @@ async def _run(
     monkeypatch.setattr(p.write, "update", update)
     data: dict = {"inputRevision": 1}
     if manual:
-        data["manualExamVersionId"] = "v1"
+        data["manualExamVersionId"] = str(version_id)
     job = {
         "id": "j1",
         "school_id": "s1",
@@ -367,3 +371,51 @@ async def test_uuid_ids_from_asyncpg_are_serialised_in_jsonb_and_hashes(
     for reference in result_refs:
         assert json.dumps(reference)
         assert all(isinstance(value, str) for value in reference.values())
+
+
+async def test_manual_confirmation_compares_uuid_version_ids_as_strings(
+    monkeypatch, tmp_path
+):
+    """BUG-QT-14: asyncpg returns ``version.id`` as ``uuid.UUID`` while the
+    job's JSON ``manualExamVersionId`` is a string; the teacher's confirmed
+    version must still override conflicting evidence."""
+    saved, _, _ = await _run(
+        monkeypatch,
+        tmp_path,
+        reader_exam_code="102",
+        reader_fragments=CONFLICT_FRAGMENTS,
+        manual=True,
+        uuid_version=True,
+    )
+    assert len(saved) == 1
+
+
+async def test_uuid_version_without_manual_confirmation_still_pauses(
+    monkeypatch, tmp_path
+):
+    with pytest.raises(p.JobError) as error:
+        await _run(
+            monkeypatch,
+            tmp_path,
+            reader_exam_code="102",
+            reader_fragments=CONFLICT_FRAGMENTS,
+            manual=False,
+            uuid_version=True,
+        )
+    assert str(error.value) == "exam_code_conflict"
+
+
+async def test_uuid_version_manual_confirmation_overrides_a_different_reader_code(
+    monkeypatch, tmp_path
+):
+    """BUG-QT-14: the first override check (different reader exam code) also
+    compares the JSON string against asyncpg's ``uuid.UUID``."""
+    saved, _, _ = await _run(
+        monkeypatch,
+        tmp_path,
+        reader_exam_code="999",
+        reader_fragments=ALIAS_FRAGMENTS,
+        manual=True,
+        uuid_version=True,
+    )
+    assert len(saved) == 1

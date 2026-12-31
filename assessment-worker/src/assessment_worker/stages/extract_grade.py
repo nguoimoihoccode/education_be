@@ -76,6 +76,18 @@ from .shared import (
 )
 
 
+def _manual_version_confirmed(
+    data: Mapping[str, Any], version: Mapping[str, Any]
+) -> bool:
+    """Teacher-confirmed exam version from ``manualExamVersionId``.
+
+    The job payload is JSON (string id) while asyncpg returns the version row
+    id as ``uuid.UUID`` — compare both as strings (BUG-QT-14).
+    """
+    requested = data.get("manualExamVersionId")
+    return bool(requested) and str(requested) == str(version["id"])
+
+
 async def _regions(
     pool: asyncpg.Pool, job: Mapping[str, Any], page_id: str
 ) -> list[dict[str, Any]]:
@@ -438,7 +450,7 @@ async def extract_or_grade(
     # exam_version_assigned event) is authoritative even when the reader saw a
     # different code (BUG-QT-05).
     manual_confirmed = bool(
-        version and data.get("manualExamVersionId") == version["id"]
+        version and _manual_version_confirmed(data, version)
     )
     if (
         version
@@ -657,7 +669,7 @@ async def extract_or_grade(
         version = await with_exam_draft_lock(pool, lock_scope, build)
 
     template = version["document"]
-    manual = data.get("manualExamVersionId") == version["id"]
+    manual = _manual_version_confirmed(data, version)
     if version["draft_source"] == "official" or manual:
         evidence = exam_evidence(template, fragments)
         # The FE shows the «Xác nhận phiên bản đề» form for exam_code_conflict
